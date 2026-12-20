@@ -8,7 +8,7 @@
 
 *Your thoughts, structured. Your decisions, tracked. Your knowledge, connected.*
 
-[Live Demo](https://bishoku.github.io/han-notes-app/) · [Download macOS App](https://github.com/bishoku/han-notes-app/releases) · [Report Bug](https://github.com/bishoku/han-notes-app/issues)
+[Kullanım kılavuzu · User guide (TR/EN)](docs/README.md) · [Live Demo](https://bishoku.github.io/han-notes-app/) · [Download macOS App](https://github.com/bishoku/han-notes-app/releases) · [Report Bug](https://github.com/bishoku/han-notes-app/issues)
 
 ---
 
