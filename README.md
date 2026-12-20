@@ -132,6 +132,13 @@ npm run dev
 npm run tauri dev
 ```
 
+### Model and OCR assets
+
+The first `npm run dev` or `npm run build` uses Node 22+ and system `tar` to prepare the four search models from the [HAN model release](https://github.com/bishoku/han-notes-app/releases/tag/models-v1). Allow about 400 MB of downloads and 650 MB of extracted files. The preparation script verifies SHA-256 digests against `scripts/models.lock.json` and reuses verified files on later runs. Use `npm run assets:prepare` before running Vite directly. Generated assets stay out of Git.
+
+Pages serves the selected model, local OCR engine and English/Turkish dictionaries on demand. Existing Transformers.js cache entries remain usable. No runtime download from Hugging Face or jsDelivr is required. User-supplied media, link previews, configured AI endpoints, backups and peer sync may contact external services.
+
+
 ### Build & Test
 
 ```bash

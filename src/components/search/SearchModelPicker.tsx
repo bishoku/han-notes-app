@@ -44,17 +44,17 @@ export function SearchModelPicker({ expanded = false }: { expanded?: boolean }) 
           <select className="mt-1 block w-full rounded-lg border border-gray-200 bg-white p-2 dark:bg-zinc-900 dark:border-zinc-700"
             disabled={!!installing} value={selected.id} onChange={e => setChoice(e.target.value)}>
             {searchModels.map(model => <option key={model.id} value={model.id}>
-              {model.name} · ~{model.mb} MB{enabled && current === model ? ' · ' + t('modelCurrent') : ''}
+              {model.name} · ~{model.downloadMB} MB{enabled && current === model ? ' · ' + t('modelCurrent') : ''}
             </option>)}
           </select>
         </label>
-        <p>{t(selected.hint)} · {selected.bundled ? 'HAN' : 'Hugging Face'} · {t('modelWidth', { count: selected.width })}</p>
+        <p>{t(selected.hint)} · HAN · GitHub Pages · {t('modelWidth', { count: selected.width })}</p>
         <p className="text-[11px] leading-relaxed text-gray-500 dark:text-zinc-400">{t('aiEmbeddingStrategy')}</p>
         <div className="flex flex-wrap items-center gap-2">
           {!same && <button type="button" disabled={!!installing}
             onClick={() => update({ embeddingModel: selected.id, semanticEnabled: true })}
             className="rounded-lg bg-mac-accent px-3 py-2 font-semibold text-white cursor-pointer disabled:opacity-50">
-            {t(selected.bundled ? 'modelEnable' : 'modelDownload', { size: selected.mb })}
+            {t('modelDownload', { size: selected.downloadMB })}
           </button>}
           {enabled && <button type="button" disabled={!!installing} onClick={() => update({ semanticEnabled: false })}
             className="rounded-lg px-2 py-2 text-gray-600 dark:text-zinc-300 hover:underline cursor-pointer disabled:opacity-50">

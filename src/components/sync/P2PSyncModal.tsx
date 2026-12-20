@@ -499,6 +499,14 @@ export const P2PSyncModal: React.FC = () => {
                 {t('done')}
               </button>
             </div>
+          ) : activeTab === 'share' && syncState === 'idle' ? (
+            <div className="space-y-4 py-4 text-center">
+              <p className="text-sm text-gray-600 dark:text-gray-300">{t('syncNetworkNotice')}</p>
+              <button type="button" onClick={() => startHostSession()}
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white">
+                {t('syncStartPairingButton')}
+              </button>
+            </div>
           ) : activeTab === 'share' ? (
             /* ── SHARE / SHOW QR CODE TAB ── */
             <div className="flex flex-col items-center text-center">
@@ -576,6 +584,7 @@ export const P2PSyncModal: React.FC = () => {
           ) : (
             /* ── SCAN / CONNECT TAB ── */
             <div className="flex flex-col items-center">
+              <p className="mb-3 text-xs text-gray-500">{t('syncNetworkNotice')}</p>
               {/* Camera Video Viewport */}
               <div className="relative w-full aspect-square max-w-[280px] bg-black rounded-2xl overflow-hidden shadow-lg border border-gray-800 mb-3 flex items-center justify-center">
                 <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />

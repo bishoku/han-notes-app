@@ -94,7 +94,7 @@ export const SyncSettingsTab: React.FC = () => {
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-semibold text-xs hover:shadow-md active:scale-95 transition-all cursor-pointer"
           >
             <QrCode size={14} />
-            <span>{t('syncStartPairingButton')}</span>
+            <span>{t('syncNavButton')}</span>
           </button>
         </div>
       </div>

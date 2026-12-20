@@ -106,6 +106,8 @@ export const MainLayout: React.FC = () => {
     const checkHashSync = () => {
       const hash = window.location.hash;
       if (hash.includes('sync=') && hash.includes('key=')) {
+        // Opening a pairing link must not start network discovery silently.
+        if (!window.confirm(t('syncNetworkNotice') + '\n' + t('syncJoinQuestion'))) return;
         useSyncStore.getState().openModal('scan');
         useSyncStore.getState().startPeerSession(hash);
       }
@@ -114,7 +116,7 @@ export const MainLayout: React.FC = () => {
     checkHashSync();
     window.addEventListener('hashchange', checkHashSync);
     return () => window.removeEventListener('hashchange', checkHashSync);
-  }, []);
+  }, [t]);
 
   // ── Global Keyboard Shortcuts (Cmd+K, Cmd+S, Cmd+N, Cmd+\, Cmd+,, Cmd+Shift+E) ──
   useEffect(() => {

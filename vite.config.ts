@@ -43,7 +43,22 @@ export default defineConfig(({ command }) => {
         },
       },
     },
+    optimizeDeps: { exclude: ['@excalidraw/excalidraw'] },
     plugins: [
+      {
+        // Excalidraw always appends esm.sh even with EXCALIDRAW_ASSET_PATH set.
+        name: 'local-excalidraw-fonts',
+        enforce: 'pre',
+        transform(code, id) {
+          if (!id.includes('@excalidraw/excalidraw/') || !code.includes('https://esm.sh/')) return;
+          const local = code.replace(
+            /`https:\/\/esm\.sh\/[^\n]*?\/dist\/prod\/`/g,
+            "new URL(import.meta.env.BASE_URL + 'excalidraw/', window.location.href).href",
+          );
+          if (local.includes('https://esm.sh/')) this.error('Check Excalidraw font fallback');
+          return local;
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({
@@ -56,6 +71,8 @@ export default defineConfig(({ command }) => {
           // Exclude unused legacy CodeMirror modes and Excalidraw locale chunks from eager precache
           globIgnores: [
             '**/models/**',
+            '**/ocr/**',
+            '**/excalidraw/**',
             '**/ort-wasm*.wasm',
             '**/assets/*-json-*.js',
             '**/assets/apl-*.js',
@@ -149,18 +166,14 @@ export default defineConfig(({ command }) => {
             { urlPattern: /\/assets\/ort-wasm[^/]*\.wasm$/, handler: 'CacheFirst',
               options: { cacheName: 'han-ort', expiration: { maxEntries: 4 } } },
             {
-              // Google Fonts (if used)
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              // Download only when a scanned PDF needs OCR.
+              urlPattern: /\/ocr\/v7\//,
               handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
-                cacheableResponse: { statuses: [0, 200] },
-              },
+              options: { cacheName: 'han-ocr-v7', cacheableResponse: { statuses: [200] } },
             },
             {
-              // Local ONNX semantic search embedding model & tokenizer assets
-              urlPattern: /\/models\/.*/i,
+              // Preserve the original MiniLM cache. Transformers.js caches the other models.
+              urlPattern: /\/models\/Xenova\/all-MiniLM-L6-v2\//i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'han-local-ai-models',

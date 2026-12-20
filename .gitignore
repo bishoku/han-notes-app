@@ -28,3 +28,8 @@ target/
 
 # Local review reports
 /local/artifacts/
+
+# Verified GitHub Release assets and locally packaged OCR runtime
+/public/models/
+/public/ocr/
+/public/excalidraw/

@@ -1,0 +1,66 @@
+{
+  "release": "models-v1",
+  "models": [
+    {
+      "id": "Xenova/all-MiniLM-L6-v2",
+      "revision": "751bff37182d3f1213fa05d7196b954e230abad9",
+      "archive": "all-MiniLM-L6-v2.tar.gz",
+      "sha256": "bfc40422f28280e6a5dd47dae3708bb1236a671ce3c2e29773d95fd2aceb78ca",
+      "files": {
+        "config.json": "7135149f7cffa1a573466c6e4d8423ed73b62fd2332c575bf738a0d033f70df7",
+        "onnx/model_quantized.onnx": "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1",
+        "special_tokens_map.json": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
+        "tokenizer.json": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
+        "tokenizer_config.json": "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3",
+        "vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+        "LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "NOTICE.txt": "56ec0edeb597659e71363d93514ce5bdd147e5d6d31cfb933bf9ea39b0529068"
+      }
+    },
+    {
+      "id": "Xenova/multilingual-e5-base",
+      "revision": "1ec9243030a27d1a115d5c340572074c125b58b2",
+      "archive": "multilingual-e5-base.tar.gz",
+      "sha256": "3ac40eb21e8abd63094d8e9fa003d7765feb7e180f39d232d9e47081a3c187ba",
+      "files": {
+        "config.json": "4c27930e59106027abab56f7531c1fa6b14bbf31e8229ec36d68affa4e869bcd",
+        "onnx/model_quantized.onnx": "df7a9a29309e3ad491e1783adf8baee710262cc06079c7cbab63c630277fac94",
+        "special_tokens_map.json": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f",
+        "tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
+        "tokenizer_config.json": "efb5c0d09722e5fe59a462cd2a9976ee216d55b037597d997cd3fe833216da15",
+        "LICENSE.txt": "904dc4d8749877f1dba1cda48200d2462dccbeb7c134d5e4ef6fa75e0198c8fe",
+        "NOTICE.txt": "a16871dcacdfa000a60ddd9480550653b2306d8cbe340860a17a1a40a030e9d5"
+      }
+    },
+    {
+      "id": "Xenova/multilingual-e5-small",
+      "revision": "761b726dd34fb83930e26aab4e9ac3899aa1fa78",
+      "archive": "multilingual-e5-small.tar.gz",
+      "sha256": "7b95b26b1639448b4bed11450f45a30e472cb253af3180e58b55bbc1acc60218",
+      "files": {
+        "config.json": "cb99455288675345e1a4f411438d5d0adbba5fbd3a67ea4fb03c015433b996c1",
+        "onnx/model_quantized.onnx": "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193",
+        "special_tokens_map.json": "d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7",
+        "tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+        "tokenizer_config.json": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b",
+        "LICENSE.txt": "904dc4d8749877f1dba1cda48200d2462dccbeb7c134d5e4ef6fa75e0198c8fe",
+        "NOTICE.txt": "7bb40b62a389e0d51023ace54f87ebbf34b861ff3bcac74cb64a979e098ee965"
+      }
+    },
+    {
+      "id": "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
+      "revision": "2c4055b12046f11709e9df2c122e59ffbdc2f900",
+      "archive": "paraphrase-multilingual-MiniLM-L12-v2.tar.gz",
+      "sha256": "d5023a895ecfab02e2f77e6299b633e985fc265e7c0fe66c3c779172e7e4dc21",
+      "files": {
+        "config.json": "05b570bff786faa5c4604152aa16f19f77ed6dfc31e47dd0f3dd987078693ac7",
+        "onnx/model_quantized.onnx": "66fc00f5f29afcaff34092e1bdd20008ca3918265a82fb9695a551e510cc4ebc",
+        "special_tokens_map.json": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f",
+        "tokenizer.json": "b60b6b43406a48bf3638526314f3d232d97058bc93472ff2de930d43686fa441",
+        "tokenizer_config.json": "3f5961b9ac86288cccdb97f32fb848d6187c78e1603958c53f3ea1f296b7d8a2",
+        "LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "NOTICE.txt": "a97a960927a2ad65e42dc623bf9b7c5cb9d66c14dbd22a0f75e2379f2617b92a"
+      }
+    }
+  ]
+}

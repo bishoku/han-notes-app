@@ -10,21 +10,23 @@ env.backends.onnx.wasm.wasmPaths = {
   'ort-wasm.wasm': new URL(wasm, self.location.href).href,
 };
 env.localModelPath = `${import.meta.env.BASE_URL}models/`;
+// Transformers.js looks up the local URL, then its legacy Hub cache key.
+// Keep that read-only cache lookup so existing downloads still work offline.
+env.allowLocalModels = true;
 env.allowRemoteModels = false;
 env.useBrowserCache = true;
 
 let embedder: Promise<any> | null = null;
 let currentModelName: string | null = null;
-function getEmbedder(name: string = searchModels[0].id, install = false) {
+function getEmbedder(name: string = searchModels[0].id) {
   const spec = searchModel(name);
   if (!spec) throw new Error('Unknown model');
   if (embedder && currentModelName !== name) throw new Error('Model changed');
   if (!embedder) {
     currentModelName = name;
-    env.allowRemoteModels = install && !spec.bundled;
-    env.allowLocalModels = !env.allowRemoteModels;
     embedder = pipeline('feature-extraction', name, {
       quantized: true,
+      local_files_only: true,
       progress_callback: (p: any) => {
         if (typeof p.progress === 'number') self.postMessage({
           type: 'MODEL_DOWNLOAD_PROGRESS', file: p.file, progress: Math.round(p.progress),
@@ -36,7 +38,7 @@ function getEmbedder(name: string = searchModels[0].id, install = false) {
     }).catch(error => {
       embedder = null;
       throw error;
-    }).finally(() => { env.allowRemoteModels = false; });
+    });
   }
   return embedder;
 }
@@ -46,7 +48,7 @@ self.onmessage = async (e: MessageEvent) => {
 
   try {
     if (type === 'INIT') {
-      await getEmbedder(modelName, true);
+      await getEmbedder(modelName);
       self.postMessage({ type: 'INIT_DONE', id, loadedModel: currentModelName });
     } else if (type === 'EMBED_BATCH') {
       const model = await getEmbedder(modelName);

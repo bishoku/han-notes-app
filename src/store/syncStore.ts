@@ -64,9 +64,6 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
 
   openModal: (initialTab = 'share') => {
     set({ isModalOpen: true, activeTab: initialTab, error: null });
-    if (initialTab === 'share' && get().syncState !== 'syncing') {
-      get().startHostSession();
-    }
   },
 
   closeModal: () => {
@@ -80,9 +77,6 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
     if (tab !== get().activeTab) {
       get().cancelSync();
       set({ activeTab: tab, error: null });
-      if (tab === 'share') {
-        get().startHostSession();
-      }
     }
   },
 

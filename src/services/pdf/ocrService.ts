@@ -36,15 +36,22 @@ export async function performLocalOcrOnPdf(
     percent: 0,
   });
 
+  const path = import.meta.env.BASE_URL + 'ocr/v7';
+  const options = {
+    workerPath: path + '/worker.min.js',
+    workerBlobURL: false,
+    corePath: path,
+    langPath: path,
+  };
   let worker: any = null;
 
   try {
     // Initialize multilingual worker (Turkish + English)
-    worker = await createWorker(['tur', 'eng']);
+    worker = await createWorker(['tur', 'eng'], undefined, options);
   } catch (initErr) {
     console.warn('Failed to load tur+eng dictionary, falling back to eng:', initErr);
     try {
-      worker = await createWorker('eng');
+      worker = await createWorker('eng', undefined, options);
     } catch (fallbackErr) {
       console.error('OCR worker init failed:', fallbackErr);
       throw new Error('Yerel OCR motoru başlatılamadı.');

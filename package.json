@@ -14,6 +14,9 @@
   },
   "type": "module",
   "scripts": {
+    "assets:prepare": "node scripts/prepare-assets.mjs",
+    "predev": "npm run assets:prepare",
+    "prebuild": "npm run assets:prepare",
     "dev": "vite",
     "build:wasm": "wasm-pack build ./han-core --target web --out-dir ../src/wasm/han-core && rm -f src/wasm/han-core/.gitignore",
     "build": "npm run build:wasm && tsc -b && vite build",
@@ -36,6 +39,8 @@
     "@mozilla/readability": "^0.6.0",
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/api": "^2.11.1",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/tur": "1.0.0",
     "@types/cytoscape": "^3.21.9",
     "@uiw/react-codemirror": "^4.25.11",
     "@xenova/transformers": "^2.17.2",
