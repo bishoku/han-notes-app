@@ -25,7 +25,8 @@
     "test:watch": "vitest",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:layout": "node scripts/test-layout.mjs"
+    "test:layout": "node scripts/test-layout.mjs",
+    "test:dialogs": "node scripts/test-dialogs.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
