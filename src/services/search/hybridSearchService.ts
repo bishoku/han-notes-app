@@ -1,14 +1,14 @@
-/**
- * hybridSearchService.ts — Unified Hybrid & Semantic Search Engine for HAN Notes.
- * Combines instant in-memory full-text keyword matching with debounced
- * ONNX vector semantic search and LRU query caching.
- */
+import { storage } from '@/services/storage';
+import { indexedEntry, indexKey } from '@/services/workspace/WorkspaceIndexService';
+import { mapConcurrent } from '@/services/storage/browser/vaultIndexer';
 import { useNoteStore } from '@/store/noteStore';
-import { useTaskStore } from '@/store/taskStore';
-import { useDecisionStore } from '@/store/decisionStore';
+import { useGraphStore } from '@/store/graphStore';
+import { useEditorDraft } from '@/store/editorDraft';
 import { vectorStore } from '@/services/ai/vectorStore';
 import { embeddingService } from '@/services/ai/embeddingService';
-import { eventBus } from '@/lib/eventBus';
+import { indexingCoordinator } from '@/services/ai/indexingCoordinator';
+import { sourceVersion } from '@/services/ai/chunker';
+import { inScope, type Document, type Scope } from './textIndex';
 
 export type SearchFilterType = 'all' | 'semantic' | 'notes' | 'tasks' | 'decisions' | 'tags';
 
@@ -29,326 +29,119 @@ export interface SearchMatchItem {
   score: number;
 }
 
-// In-memory query result cache to make backspaces and repeated searches instantaneous
-const queryCache = new Map<string, { results: SearchMatchItem[]; isSemanticDone: boolean }>();
-const MAX_CACHE_ENTRIES = 40;
+class HybridSearchService {
+  private hashes = new Map<string, string>();
+  private snapshot = new Map<string, Document>();
+  private last?: { notes: unknown; cache: unknown; active: string | null; text: string; draft: unknown };
+  private worker?: Worker;
+  private seq = 0;
+  private pending = new Map<number, (hits: SearchMatchItem[]) => void>();
 
-// Invalidate queryCache whenever notes are reloaded or saved
-eventBus.on('note:reloaded', () => queryCache.clear());
-eventBus.on('note:flush-save', () => queryCache.clear());
+  reset() {
+    this.worker?.terminate();
+    this.worker = undefined;
+    this.hashes.clear();
+    this.snapshot.clear();
+    this.last = undefined;
+    for (const done of this.pending.values()) done([]);
+    this.pending.clear();
+  }
 
-export class HybridSearchService {
-  /**
-   * Fast, synchronous-like in-memory keyword & title match (0ms latency).
-   */
-  public searchKeywordOnly(
-    query: string,
-    filter: SearchFilterType = 'all'
-  ): SearchMatchItem[] {
-    const trimmed = query.trim();
-    if (!trimmed) return [];
-
+  private lexical(query: string, filter: SearchFilterType, scope: Scope) {
+    if (!this.worker) {
+      this.worker = new Worker(new URL('./text.worker.ts', import.meta.url), { type: 'module' });
+      const worker = this.worker;
+      this.worker.onmessage = async ({ data }) => {
+        if (data.read) {
+          if (worker !== this.worker) return;
+          try {
+            const bodies = storage.readBodies ? await storage.readBodies(data.read)
+              : new Map(await mapConcurrent<string, [string, string]>(data.read, 12, async id => {
+                if (worker !== this.worker) throw new Error('Workspace changed');
+                return [id, await storage.readNote(id)];
+              }));
+            if (worker === this.worker) worker.postMessage({ bodies });
+          } catch { worker.postMessage({ bodies: new Map() }); }
+          return;
+        }
+        this.pending.get(data.id)?.(data.results);
+        this.pending.delete(data.id);
+      };
+      this.worker.onerror = () => this.reset();
+    }
     const { notes, currentNoteId, currentNoteContent } = useNoteStore.getState();
-    const { tasks } = useTaskStore.getState();
-    const { decisions } = useDecisionStore.getState();
-    const queryLower = trimmed.toLowerCase();
-    const tokens = queryLower.split(/\s+/).filter((t) => t.length > 0);
-
-    const matches: SearchMatchItem[] = [];
-    const seenKeys = new Set<string>();
-
-    // ── 1. Full-Text & Title & Tag Matches ──
-    if (filter === 'all' || filter === 'notes' || filter === 'tags') {
+    const { pending } = useEditorDraft.getState();
+    const cache = useGraphStore.getState().noteContentsCache;
+    const changes: (Document & { lazy?: boolean })[] = [];
+    const bootstrap = !this.last && notes.length && indexKey(notes[0])
+      ? { key: indexKey(notes[0]), docs: notes.map(n => {
+          const e = indexedEntry(n);
+          return { id: n.id, title: n.title, tags: n.tags, body: '', version: e && [e.hash,e.size,e.stamp,n.title,...n.tags].join('|') };
+        }) } : undefined;
+    let removed: string[] = [];
+    const last = this.last;
+    if (!last || last.notes !== notes || last.cache !== cache || last.active !== currentNoteId ||
+        last.text !== currentNoteContent || last.draft !== pending) {
+      this.last = { notes, cache, active: currentNoteId, text: currentNoteContent, draft: pending };
+      const live = new Set<string>();
       for (const note of notes) {
-        const titleLower = (note.title || '').toLowerCase();
-        const pathLower = (note.id || '').toLowerCase();
-        const noteTags = note.tags || [];
-
-        // Title match
-        if (titleLower.includes(queryLower) || tokens.every((t) => titleLower.includes(t))) {
-          const key = `title_${note.id}`;
-          if (!seenKeys.has(key)) {
-            seenKeys.add(key);
-            matches.push({
-              id: key,
-              noteId: note.id,
-              title: note.title || note.id.split('/').pop() || note.id,
-              path: note.id,
-              snippet: note.title,
-              matchType: 'title',
-              matchedKeywords: tokens.filter((t) => titleLower.includes(t)),
-              tags: noteTags,
-              score: 95 + (titleLower === queryLower ? 15 : 0),
-            });
-          }
-        } else if (pathLower.includes(queryLower)) {
-          const key = `path_${note.id}`;
-          if (!seenKeys.has(key)) {
-            seenKeys.add(key);
-            matches.push({
-              id: key,
-              noteId: note.id,
-              title: note.title || note.id.split('/').pop() || note.id,
-              path: note.id,
-              snippet: note.id,
-              matchType: 'title',
-              matchedKeywords: [trimmed],
-              tags: noteTags,
-              score: 80,
-            });
-          }
-        }
-
-        // Tag match
-        for (const tag of noteTags) {
-          const cleanTag = tag.replace(/^#/, '').toLowerCase();
-          const cleanQuery = queryLower.replace(/^#/, '');
-          if (cleanTag.includes(cleanQuery)) {
-            const key = `tag_${note.id}_${tag}`;
-            if (!seenKeys.has(key)) {
-              seenKeys.add(key);
-              matches.push({
-                id: key,
-                noteId: note.id,
-                title: note.title || note.id.split('/').pop() || note.id,
-                path: note.id,
-                snippet: `Etiket eşleşti: #${tag}`,
-                matchType: 'tag',
-                matchedKeywords: [tag],
-                tags: noteTags,
-                score: 75,
-              });
-            }
-          }
-        }
+        const { id, title, tags } = note;
+        live.add(id);
+        const liveText = pending?.id === id ? pending.text : id === currentNoteId ? currentNoteContent : cache.get(id);
+        const body = liveText ?? '';
+        const entry = indexedEntry(note);
+        const lazy = liveText === undefined && !!entry;
+        const hash = lazy ? entry.hash : sourceVersion(body);
+        const old = this.snapshot.get(id);
+        if (old && this.hashes.get(id) === hash && old.title === title && old.body === body && old.tags === tags) continue;
+        const doc = { id, title, tags: tags ?? [], body };
+        this.snapshot.set(id, doc);
+        this.hashes.set(id, hash);
+        if (!bootstrap || !lazy) changes.push({ ...doc, lazy });
       }
-
-      // Body content keyword match (active note + indexed vector chunks)
-      if (filter === 'all' || filter === 'notes') {
-        if (currentNoteId && currentNoteContent) {
-          const bodyLower = currentNoteContent.toLowerCase();
-          const matchIdx = bodyLower.indexOf(queryLower);
-          if (matchIdx !== -1 || tokens.every((t) => bodyLower.includes(t))) {
-            const key = `content_${currentNoteId}`;
-            if (!seenKeys.has(key) && !seenKeys.has(`title_${currentNoteId}`)) {
-              seenKeys.add(key);
-              const foundNote = notes.find((n) => n.id === currentNoteId);
-              const idx = matchIdx !== -1 ? matchIdx : bodyLower.indexOf(tokens[0]);
-              const start = Math.max(0, idx - 40);
-              const snippet = currentNoteContent.slice(start, start + 180).replace(/\n+/g, ' ');
-              matches.push({
-                id: key,
-                noteId: currentNoteId,
-                title: foundNote?.title || currentNoteId.split('/').pop() || currentNoteId,
-                path: currentNoteId,
-                snippet: (start > 0 ? '...' : '') + snippet + (start + 180 < currentNoteContent.length ? '...' : ''),
-                matchType: 'content',
-                matchedKeywords: tokens.filter((t) => bodyLower.includes(t)),
-                tags: foundNote?.tags || [],
-                score: 78,
-              });
-            }
-          }
-        }
-
-        const cachedChunks = vectorStore.getCachedChunksSync();
-        for (const chunk of cachedChunks) {
-          const chunkLower = (chunk.content || '').toLowerCase();
-          if (chunkLower.includes(queryLower) || tokens.every((t) => chunkLower.includes(t))) {
-            const key = `content_${chunk.id}`;
-            if (!seenKeys.has(key) && !seenKeys.has(`content_${chunk.noteId}`)) {
-              const foundNote = notes.find((n) => n.id === chunk.noteId);
-              if (!foundNote) continue;
-              seenKeys.add(key);
-              seenKeys.add(`content_${chunk.noteId}`);
-              matches.push({
-                id: key,
-                noteId: chunk.noteId,
-                title: foundNote.title || chunk.title || chunk.noteId.split('/').pop() || chunk.noteId,
-                path: chunk.noteId,
-                heading: chunk.heading,
-                snippet: chunk.content.slice(0, 180) + (chunk.content.length > 180 ? '...' : ''),
-                matchType: chunk.heading ? 'heading' : 'content',
-                matchedKeywords: tokens.filter((t) => chunkLower.includes(t)),
-                tags: foundNote.tags || [],
-                score: 76,
-              });
-            }
-          }
-        }
-      }
+      removed = [...this.snapshot.keys()].filter(id => !live.has(id));
+      for (const id of removed) { this.snapshot.delete(id); this.hashes.delete(id); }
     }
-
-    // ── 2. Tasks Matching ──
-    if (filter === 'all' || filter === 'tasks') {
-      for (const task of tasks) {
-        const contentLower = (task.content || '').toLowerCase();
-        if (tokens.some((t) => contentLower.includes(t))) {
-          const key = `task_${task.note_id}_${task.line_number}`;
-          if (!seenKeys.has(key)) {
-            seenKeys.add(key);
-            const foundNote = notes.find((n) => n.id === task.note_id);
-            matches.push({
-              id: key,
-              noteId: task.note_id,
-              title: foundNote?.title || task.note_id.split('/').pop() || task.note_id,
-              path: task.note_id,
-              snippet: task.content,
-              matchType: 'task',
-              matchedKeywords: tokens.filter((t) => contentLower.includes(t)),
-              tags: task.tags || foundNote?.tags || [],
-              isCompletedTask: task.completed,
-              lineNumber: task.line_number,
-              score: 70,
-            });
-          }
-        }
-      }
-    }
-
-    // ── 3. Decisions Matching ──
-    if (filter === 'all' || filter === 'decisions') {
-      for (const dec of decisions) {
-        const contentLower = (dec.content || '').toLowerCase();
-        const descLower = (dec.description || '').toLowerCase();
-        if (tokens.some((t) => contentLower.includes(t) || descLower.includes(t))) {
-          const key = `decision_${dec.note_id}_${dec.line_number}`;
-          if (!seenKeys.has(key)) {
-            seenKeys.add(key);
-            const foundNote = notes.find((n) => n.id === dec.note_id);
-            matches.push({
-              id: key,
-              noteId: dec.note_id,
-              title: foundNote?.title || dec.note_id.split('/').pop() || dec.note_id,
-              path: dec.note_id,
-              snippet: `${dec.content}${dec.description ? ` — ${dec.description}` : ''}`,
-              matchType: 'decision',
-              matchedKeywords: tokens.filter((t) => contentLower.includes(t) || descLower.includes(t)),
-              tags: dec.tags || foundNote?.tags || [],
-              decisionStatus: dec.status,
-              lineNumber: dec.line_number,
-              score: 72,
-            });
-          }
-        }
-      }
-    }
-
-    matches.sort((a, b) => b.score - a.score);
-    return matches;
+    const id = ++this.seq;
+    return new Promise<SearchMatchItem[]>(resolve => {
+      this.pending.set(id, resolve);
+      this.worker!.postMessage({ id, bootstrap, changes, removed, query, filter, scope });
+    });
   }
 
-  /**
-   * Performs hybrid search combining fulltext matching and AI vector search.
-   */
-  public async search(
-    query: string,
-    filter: SearchFilterType = 'all',
-    signal?: AbortSignal
-  ): Promise<{ results: SearchMatchItem[]; isSemanticDone: boolean }> {
-    const trimmed = query.trim();
-    if (!trimmed) {
-      return { results: [], isSemanticDone: true };
+  async search(query: string, filter: SearchFilterType, scope: Scope, signal: AbortSignal,
+    display: (hits: SearchMatchItem[], loading: boolean) => void) {
+    const workspace = vectorStore.getActiveWorkspaceId();
+    const modelKey = indexingCoordinator.modelKey;
+    const valid = () => !signal.aborted && workspace === vectorStore.getActiveWorkspaceId();
+    const hits = await this.lexical(query, filter, scope);
+    if (!valid()) return;
+    const semantic = !!modelKey && query.length >= 3 && ['all', 'semantic', 'notes'].includes(filter)
+      && !query.startsWith('"') && !query.startsWith('#');
+    display(hits, semantic);
+    if (!semantic) return;
+    await new Promise(resolve => setTimeout(resolve, 200));
+    if (!valid() || modelKey !== indexingCoordinator.modelKey) return;
+    const vector = await embeddingService.embedQuery(query);
+    if (!valid() || modelKey !== indexingCoordinator.modelKey) return;
+    const allowed = new Set<string>();
+    for (const doc of this.snapshot.values()) if (inScope(doc, scope)) allowed.add(doc.id);
+    const matches = await vectorStore.searchSimilar(vector, 20, 0.18, { modelKey, allowed });
+    if (!valid() || modelKey !== indexingCoordinator.modelKey) return;
+    const merged = new Map(hits.map((h, i) => [h.noteId, { ...h, score: (h.score >= 10000 ? 1 : 0) + 1 / (61 + i) }]));
+    const seen = new Set<string>();
+    for (const { chunk, similarity } of matches) {
+      const doc = this.snapshot.get(chunk.noteId);
+      if (!doc || seen.has(doc.id) || chunk.sourceHash !== this.hashes.get(doc.id)) continue;
+      seen.add(doc.id);
+      const score = 1 / (60 + seen.size);
+      const hit = merged.get(doc.id);
+      if (hit) hit.score += score;
+      else merged.set(doc.id, { id: doc.id, noteId: doc.id, title: doc.title, path: doc.id, tags: doc.tags,
+        heading: chunk.heading, lineNumber: chunk.lineNumber, snippet: chunk.content.slice(0, 200),
+        matchType: 'semantic', similarityScore: similarity, matchedKeywords: [], score });
     }
-
-    const cacheKey = `${filter}:${trimmed.toLowerCase()}`;
-    if (queryCache.has(cacheKey)) {
-      return queryCache.get(cacheKey)!;
-    }
-
-    // Ensure chunk cache is populated for body keyword matching
-    await vectorStore.getAllChunks().catch(() => {});
-
-    // 1. Instant keyword matches first
-    const matches = this.searchKeywordOnly(trimmed, filter);
-    const { notes } = useNoteStore.getState();
-    const queryLower = trimmed.toLowerCase();
-    const tokens = queryLower.split(/\s+/).filter((t) => t.length > 0);
-
-    // 2. AI Semantic Vector Search (only if query length >= 3 chars and filter permits)
-    let isSemanticDone = false;
-    const shouldRunSemantic =
-      trimmed.length >= 3 && (filter === 'all' || filter === 'semantic' || filter === 'notes');
-
-    if (shouldRunSemantic) {
-      try {
-        if (!signal?.aborted) {
-          const queryVector = await embeddingService.embedQuery(trimmed);
-          if (queryVector.length > 0 && !signal?.aborted) {
-            const semanticHits = await vectorStore.searchSimilar(queryVector, 20, 0.18);
-
-            for (const hit of semanticHits) {
-              const { chunk, similarity } = hit;
-              const foundNote = notes.find((n) => n.id === chunk.noteId);
-              if (!foundNote) {
-                // Orphan chunk from a renamed/deleted note: purge asynchronously & skip
-                vectorStore.deleteNoteChunks(chunk.noteId).catch(() => {});
-                continue;
-              }
-
-              const key = `sem_${chunk.id}`;
-              const noteTitle =
-                foundNote.title || chunk.title || chunk.noteId.split('/').pop() || chunk.noteId;
-
-              // Check if we already have this note's chunk
-              const existingIdx = matches.findIndex(
-                (m) => m.noteId === chunk.noteId && m.heading === chunk.heading
-              );
-
-              if (existingIdx !== -1) {
-                // Enrich existing keyword match with semantic score
-                matches[existingIdx].similarityScore = similarity;
-                matches[existingIdx].score = Math.max(
-                  matches[existingIdx].score,
-                  similarity * 100 + 10
-                );
-                if (!matches[existingIdx].heading && chunk.heading) {
-                  matches[existingIdx].heading = chunk.heading;
-                }
-              } else {
-                matches.push({
-                  id: key,
-                  noteId: chunk.noteId,
-                  title: noteTitle,
-                  path: chunk.noteId,
-                  heading: chunk.heading,
-                  snippet: chunk.content.slice(0, 180) + (chunk.content.length > 180 ? '...' : ''),
-                  matchType: 'semantic',
-                  similarityScore: similarity,
-                  matchedKeywords: tokens.filter((t) => chunk.content.toLowerCase().includes(t)),
-                  tags: foundNote.tags || [],
-                  score: similarity * 100,
-                });
-              }
-            }
-          }
-        }
-        isSemanticDone = true;
-      } catch (err) {
-        console.warn('Semantic search error in hybridSearchService:', err);
-        isSemanticDone = true;
-      }
-    } else {
-      isSemanticDone = true;
-    }
-
-    // Sort by descending score
-    matches.sort((a, b) => b.score - a.score);
-
-    const result = { results: matches, isSemanticDone };
-
-    // Update LRU cache
-    if (queryCache.size >= MAX_CACHE_ENTRIES) {
-      const firstKey = queryCache.keys().next().value;
-      if (firstKey) queryCache.delete(firstKey);
-    }
-    queryCache.set(cacheKey, result);
-
-    return result;
-  }
-
-  public clearCache() {
-    queryCache.clear();
+    display([...merged.values()].sort((a, b) => b.score - a.score).slice(0, 100), false);
   }
 }
 

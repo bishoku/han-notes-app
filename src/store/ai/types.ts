@@ -17,10 +17,14 @@ export const DEFAULT_SETTINGS: AiSettings = {
   temperature: 0.7,
   maxTokens: 2048,
   systemPrompt: 'Sen HAN not defteri yapay zeka asistanısın. Notları dikkatle analiz et ve doğrudan notlardaki gerçeklere dayanarak zengin ve düzenli Markdown formatında (alt başlıklar, madde işaretleri, kalın vurgular, tablolar) net, profesyonel yanıtlar ver.',
-  embeddingModel: 'Xenova/multilingual-e5-small',
+  indexingMode: 'balanced',
+  semanticEnabled: false,
+  includeRelatedNotes: false,
+  embeddingModel: 'Xenova/all-MiniLM-L6-v2',
 };
 
 export interface AiState {
+  credentialError?: boolean;
   settings: AiSettings;
   sessions: ChatSession[];
   currentSessionId: string | null;
@@ -31,6 +35,8 @@ export interface AiState {
   isIndexing: boolean;
   indexingProgress: { current: number; total: number };
   vectorStats: { totalChunks: number; totalNotes: number };
+  installingModel: string | null;
+  failedModel: string | null;
   modelDownloadProgress: { progress: number; file?: string } | null;
   abortController: AbortController | null;
 

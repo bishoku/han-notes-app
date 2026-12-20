@@ -26,6 +26,8 @@ export const useAiStore = create<AiState>((set, get) => ({
   isIndexing: false,
   indexingProgress: { current: 0, total: 0 },
   vectorStats: { totalChunks: 0, totalNotes: 0 },
+  installingModel: null,
+  failedModel: null,
   modelDownloadProgress: null,
   abortController: null,
 

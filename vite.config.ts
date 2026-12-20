@@ -56,6 +56,7 @@ export default defineConfig(({ command }) => {
           // Exclude unused legacy CodeMirror modes and Excalidraw locale chunks from eager precache
           globIgnores: [
             '**/models/**',
+            '**/ort-wasm*.wasm',
             '**/assets/*-json-*.js',
             '**/assets/apl-*.js',
             '**/assets/asciiarmor-*.js',
@@ -145,6 +146,8 @@ export default defineConfig(({ command }) => {
           skipWaiting: false,
           clientsClaim: true,
           runtimeCaching: [
+            { urlPattern: /\/assets\/ort-wasm[^/]*\.wasm$/, handler: 'CacheFirst',
+              options: { cacheName: 'han-ort', expiration: { maxEntries: 4 } } },
             {
               // Google Fonts (if used)
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

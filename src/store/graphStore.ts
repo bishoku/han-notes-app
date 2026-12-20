@@ -1,8 +1,10 @@
+import { indexedEntry } from '@/services/workspace/WorkspaceIndexService';
 /**
  * graphStore.ts — Centralized Zustand store and high-performance in-memory
  * graph indexing engine for the Workspace Mindmap & Knowledge Graph.
  */
 import { create } from 'zustand';
+import { indexingCoordinator } from '@/services/ai/indexingCoordinator';
 import { storage } from '@/services/storage';
 import { normalizeNoteId, extractTitleFromId, extractFolderFromId } from '@/utils/pathUtils';
 import type { NoteInfo } from '@/store/noteStore';
@@ -60,7 +62,7 @@ interface GraphState {
 
   // Actions
   buildFullGraph: (notes: NoteInfo[], forceRefresh?: boolean) => Promise<void>;
-  updateNoteContent: (noteId: string, content: string) => void;
+  updateNoteContent: (noteId: string, content: string, title?: string) => void;
   removeNoteFromGraph: (noteId: string) => void;
   setSelectedNodeId: (id: string | null) => void;
   setHoveredNodeId: (id: string | null) => void;
@@ -124,6 +126,7 @@ function resolveTargetNoteId(rawTarget: string, availableNotes: Array<{ id: stri
   return normalizeNoteId(rawTarget); // Ghost note
 }
 
+let graphGeneration = 0;
 export const useGraphStore = create<GraphState>((set, get) => ({
   nodes: [],
   edges: [],
@@ -140,24 +143,45 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   noteContentsCache: new Map<string, string>(),
 
   buildFullGraph: async (notes: NoteInfo[], forceRefresh = true) => {
+    const generation = ++graphGeneration;
+    const before = get().noteContentsCache;
     set({ isLoading: true });
     const cache = forceRefresh ? new Map<string, string>() : new Map<string, string>(get().noteContentsCache);
 
     try {
       // 1. Read note contents in parallel
-      await Promise.all(
-        notes.map(async (n) => {
+      const unindexed = notes.filter(note => !indexedEntry(note));
+      if (unindexed.length) await Promise.all(
+        unindexed.map(async (n) => {
           if (!cache.has(n.id) || forceRefresh) {
             try {
               const content = await storage.readNote(n.id);
               cache.set(n.id, content);
             } catch {
-              cache.set(n.id, '');
+              // An unreadable file is not an empty note.
+              cache.delete(n.id);
             }
           }
         })
       );
 
+      if (generation !== graphGeneration) return;
+      const latest = get().noteContentsCache;
+      if (before !== latest) for (const [id, content] of latest) {
+        if (before.get(id) !== content) cache.set(id, content);
+      }
+
+      // Indexed workspaces keep links, not a second copy of all note bodies.
+      const exact = new Map<string, string>();
+      const titles = new Map<string, string>();
+      const basenames = new Map<string, string>();
+      const edgeIds = new Set<string>();
+      for (const n of notes) {
+        const id = n.id.toLowerCase(), title = n.title.toLowerCase(), base = extractTitleFromId(id);
+        if (!exact.has(id)) exact.set(id, n.id);
+        if (!titles.has(title)) titles.set(title, n.id);
+        if (!basenames.has(base)) basenames.set(base, n.id);
+      }
       // 2. Build fast lookup maps
       const outgoingMap = new Map<string, string[]>();
       const incomingMap = new Map<string, string[]>();
@@ -172,12 +196,15 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
       for (const note of notes) {
         const content = cache.get(note.id) || '';
-        const rawLinks = extractWikilinks(content);
+        const entry = cache.has(note.id) ? undefined : indexedEntry(note);
+        const rawLinks = entry ? (entry.refs ?? []).map(r => r.target.split('#')[0].trim()).filter(Boolean) : extractWikilinks(content);
         const taskMatches = [...content.matchAll(/<!--\s*task:(.*?)-->/gis)];
         const decisionMatches = [...content.matchAll(/<!--\s*decision:(.*?)-->/gis)];
 
         const processTarget = (raw: string, edgeType: EdgeType) => {
-          const resolvedId = resolveTargetNoteId(raw, notes);
+          const clean = normalizeNoteId(raw);
+          const key = clean.toLowerCase();
+          const resolvedId = exact.get(key) ?? titles.get(key) ?? basenames.get(key) ?? clean;
 
           // Self loop check
           if (resolvedId === note.id) {
@@ -224,7 +251,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
           // Edge
           const edgeId = `${note.id}->${resolvedId}-${edgeType}`;
-          if (!edges.some((e) => e.id === edgeId)) {
+          if (!edgeIds.has(edgeId)) {
+            edgeIds.add(edgeId);
             edges.push({
               id: edgeId,
               source: note.id,
@@ -238,6 +266,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           processTarget(raw, 'reference');
         }
 
+        for (const rel of entry?.relations ?? []) processTarget(rel.target, rel.type);
         for (const match of taskMatches) {
           try {
             const meta = JSON.parse(match[1].trim());
@@ -298,15 +327,22 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         noteContentsCache: cache,
         isLoading: false,
       });
+      if (generation === graphGeneration) {
+        if (unindexed.length) indexingCoordinator.reconcile(notes, cache, before);
+        else void indexingCoordinator.syncIndex(notes, cache);
+      }
     } catch (e) {
       console.error('Failed to build graph index:', e);
       set({ isLoading: false });
     }
   },
 
-  updateNoteContent: (noteId: string, content: string) => {
+  updateNoteContent: (noteId: string, content: string, title?: string) => {
     const cleanId = normalizeNoteId(noteId);
     const cache = new Map(get().noteContentsCache);
+    if (cache.get(cleanId) !== content) {
+      indexingCoordinator.queueNoteUpdate(cleanId, title || extractTitleFromId(cleanId), content);
+    }
     cache.set(cleanId, content);
 
     const { nodes, edges } = get();
@@ -493,15 +529,18 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   setGroupByFolder: (groupByFolder) => set({ groupByFolder }),
   setColorBy: (colorBy) => set({ colorBy }),
   setLocalGraphOnly: (localGraphOnly) => set({ localGraphOnly }),
-  resetGraph: () =>
+  resetGraph: () => {
+    graphGeneration++;
     set({
+      isLoading: false,
       nodes: [],
       edges: [],
       selectedNodeId: null,
       hoveredNodeId: null,
       searchQuery: '',
       noteContentsCache: new Map(),
-    }),
+    });
+  },
   toggleLayer: (layer) =>
     set((state) => {
       const newLayers = new Set(state.visibleLayers);

@@ -1,6 +1,7 @@
-import { encryptSecret, decryptSecret } from '@/services/ai/crypto';
+import { aiScope, credential, legacyKey, saveCredential } from '@/services/backup/credentials';
 import { indexingCoordinator } from '@/services/ai/indexingCoordinator';
-import { embeddingService } from '@/services/ai/embeddingService';
+import { searchModel } from '@/services/ai/searchModels';
+import { prepareModel } from '@/services/ai/embeddingService';
 import { vectorStore } from '@/services/ai/vectorStore';
 import { useNoteStore } from '@/store/noteStore';
 import type { AiSettings, ChatSession } from '@/services/ai/types';
@@ -23,14 +24,23 @@ export const createSettingsSlice = (
       const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
       if (raw) {
         const parsed = JSON.parse(raw);
-        const decryptedKey = parsed.encryptedKey ? await decryptSecret(parsed.encryptedKey) : '';
-        set({
-          settings: {
-            ...DEFAULT_SETTINGS,
-            ...parsed,
-            apiKey: decryptedKey,
-          },
-        });
+        const { encryptedKey, ...values } = parsed;
+        const settings = { ...DEFAULT_SETTINGS, ...values, apiKey: '' };
+        const scope = aiScope(settings);
+        try {
+          settings.apiKey = await credential(scope);
+          if (encryptedKey && !settings.apiKey) {
+            settings.apiKey = await legacyKey(encryptedKey);
+            await saveCredential(scope, settings.apiKey);
+          }
+          if (encryptedKey && localStorage.getItem(STORAGE_KEY_SETTINGS) === raw)
+            localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify({ ...settings, apiKey: undefined }));
+        } catch {
+          // Preserve an unreadable legacy ciphertext for recovery. Never send it as a key.
+          if (encryptedKey) localStorage.setItem(STORAGE_KEY_SETTINGS + '_recovery', raw);
+          set({ credentialError: true });
+        }
+        set({ settings });
       }
     } catch (e) {
       console.warn('Failed to load AI settings:', e);
@@ -96,67 +106,58 @@ export const createSettingsSlice = (
       }
     });
 
-    embeddingService.setProgressCallback((progress, file) => {
-      set({ modelDownloadProgress: { progress, file } });
-      if (progress >= 100) {
-        setTimeout(() => set({ modelDownloadProgress: null }), 1500);
-      }
-    });
-
-    // 4. Embedding model migration
-    const EMBEDDING_MODEL_KEY = 'han_ai_last_embedding_model';
-    embeddingService.setModelResolvedCallback((actualModel: string) => {
-      const lastUsedModel = localStorage.getItem(EMBEDDING_MODEL_KEY);
-
-      if (lastUsedModel && lastUsedModel !== actualModel) {
-        console.info(
-          `[AI Migration] Embedding model changed: "${lastUsedModel}" → "${actualModel}". Purging vectors and re-indexing...`
-        );
-        indexingCoordinator.purgeAll().then(() => {
-          const notes = useNoteStore.getState().notes;
-          if (notes.length > 0) {
-            indexingCoordinator.startVaultIndexing(notes);
-          }
-        });
-      }
-
-      localStorage.setItem(EMBEDDING_MODEL_KEY, actualModel);
-    });
-
+    const settings = get().settings;
+    indexingCoordinator.setMode(settings.indexingMode);
+    indexingCoordinator.configure(settings.semanticEnabled ? settings.embeddingModel : '');
+    if (settings.semanticEnabled) void indexingCoordinator.startVaultIndexing(useNoteStore.getState().notes);
     await get().refreshStats();
   },
 
   updateSettings: async (partial: Partial<AiSettings>) => {
-    const updated = { ...get().settings, ...partial };
-    set({ settings: updated });
-
-    try {
-      const encryptedKey = updated.apiKey ? await encryptSecret(updated.apiKey) : '';
-      const toPersist = {
-        ...updated,
-        apiKey: undefined, // Never store plaintext key
-        encryptedKey,
-      };
-      localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(toPersist));
-    } catch (err) {
-      console.error('Failed to persist AI settings:', err);
+    if (partial.semanticEnabled !== undefined || partial.embeddingModel !== undefined) {
+      if (get().installingModel) return;
+      const next = { ...get().settings, ...partial };
+      const model = searchModel(next.embeddingModel);
+      if (!model) throw new Error('Unknown model');
+      set({ failedModel: null });
+      if (next.semanticEnabled) {
+        set({ installingModel: model.id });
+        try {
+          await prepareModel(model.id, model.width, (progress, file) => {
+            if (get().installingModel === model.id) set({ modelDownloadProgress: { progress, file } });
+          });
+        } catch {
+          set({ failedModel: model.id });
+          return;
+        } finally {
+          set({ installingModel: null, modelDownloadProgress: null });
+        }
+      }
+      indexingCoordinator.configure(next.semanticEnabled ? model.id : '');
+      if (next.semanticEnabled) void indexingCoordinator.startVaultIndexing(useNoteStore.getState().notes);
     }
+    // Chat settings may have changed while the model downloaded.
+    const updated = { ...get().settings, ...partial };
+    if (partial.indexingMode) indexingCoordinator.setMode(partial.indexingMode);
+    const scope = aiScope(updated);
+    const changed = scope !== aiScope(get().settings);
+    if (changed) updated.apiKey = '';
+    set({ settings: updated });
+    try {
+      localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify({ ...updated, apiKey: undefined }));
+      if (changed) {
+        const secret = await credential(scope);
+        if (aiScope(get().settings) === scope && !get().settings.apiKey)
+          set({ settings: { ...get().settings, apiKey: secret }, credentialError: false });
+      } else if (partial.apiKey !== undefined) {
+        await saveCredential(scope, updated.apiKey);
+        set({ credentialError: false });
+      }
+    } catch { set({ credentialError: true }); }
   },
 
   toggleAiEnabled: async (enabled: boolean) => {
     await get().updateSettings({ enabled });
-
-    if (enabled) {
-      // First time activation: index the entire current vault
-      const notes = useNoteStore.getState().notes;
-      if (notes.length > 0) {
-        indexingCoordinator.startVaultIndexing(notes);
-      }
-    } else {
-      // Deactivation: clean up vector database and unload model
-      await indexingCoordinator.purgeAll();
-      await get().refreshStats();
-    }
   },
 
   setChatDrawerOpen: (open: boolean) => {
@@ -165,7 +166,7 @@ export const createSettingsSlice = (
 
   reindexVault: async () => {
     const notes = useNoteStore.getState().notes;
-    await indexingCoordinator.purgeAll();
+    if (!get().settings.semanticEnabled) return;
     if (notes.length > 0) {
       indexingCoordinator.startVaultIndexing(notes);
     }
@@ -179,7 +180,9 @@ export const createSettingsSlice = (
 
   refreshStats: async () => {
     try {
+      const workspace = vectorStore.getActiveWorkspaceId();
       const stats = await vectorStore.getStats();
+      if (workspace !== vectorStore.getActiveWorkspaceId()) return;
       set({ vectorStats: stats });
     } catch (e) {
       console.warn('[AI] refreshStats failed, resetting stats:', e);

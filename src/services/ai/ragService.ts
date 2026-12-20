@@ -1,8 +1,10 @@
+import { storage } from '@/services/storage';
 /**
  * ragService.ts — Retrieval-Augmented Generation query execution service.
  * Connects user query, local vector store search, active note content,
  * manually attached notes, graph relationships, and dynamic multi-turn LLM generation.
  */
+import { sourceVersion } from './chunker';
 import { embeddingService } from './embeddingService';
 import { vectorStore } from './vectorStore';
 import { llmClient } from './llmClient';
@@ -90,30 +92,31 @@ export class RagService {
       }
     }
 
-    // Flush any pending note edits into the vector store before embedding query to ensure 100% freshness
-    try {
-      await indexingCoordinator.flushPendingNotes();
-    } catch (flushErr) {
-      console.warn('Pre-query flush failed, proceeding with existing vector index:', flushErr);
-    }
-
+    const workspace = vectorStore.getActiveWorkspaceId();
+    const modelKey = indexingCoordinator.modelKey;
+    const related = settings.semanticEnabled && settings.includeRelatedNotes && !!modelKey;
     // 3. Embed query & Search Similar Chunks from Vector Store
     let queryVector: number[] = [];
     try {
-      queryVector = await embeddingService.embedQuery(userQuery);
+      if (related) queryVector = await embeddingService.embedQuery(userQuery);
     } catch (e) {
       console.warn('Embedding query failed, falling back to direct LLM response:', e);
     }
 
-    const searchResults = queryVector.length > 0
-      ? await vectorStore.searchSimilar(queryVector, 8, 0.18)
+    const searchResults = queryVector.length > 0 && modelKey === indexingCoordinator.modelKey && workspace === vectorStore.getActiveWorkspaceId()
+      ? await vectorStore.searchSimilar(queryVector, 8, 0.18, { modelKey })
       : [];
 
-    const { nodes } = useGraphStore.getState();
+    if (workspace !== vectorStore.getActiveWorkspaceId()) throw new Error('Workspace changed');
+    const { nodes, noteContentsCache } = useGraphStore.getState();
 
     // 4. Assemble additional chunks (excluding duplicate active & manually attached notes)
     for (let i = 0; i < searchResults.length; i++) {
       const { chunk } = searchResults[i];
+      if (!nodes.some(n => !n.isGhost && n.id === chunk.noteId)) continue;
+      const source = noteContentsCache.get(chunk.noteId) ?? await storage.readNote(chunk.noteId).catch(() => undefined);
+      if (workspace !== vectorStore.getActiveWorkspaceId()) throw new Error('Workspace changed');
+      if (source === undefined || chunk.sourceHash !== sourceVersion(source) || modelKey !== indexingCoordinator.modelKey) continue;
       if (excludedNoteIds.has(chunk.noteId)) {
         // Skip since we already included the full note content above
         continue;

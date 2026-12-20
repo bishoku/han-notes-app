@@ -5,22 +5,8 @@
  */
 import type { VectorChunk, SearchResult } from './types';
 
-const STORE_NAME = 'chunks';
-
-function openVectorDb(dbName: string): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(dbName, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-        store.createIndex('noteId', 'noteId', { unique: false });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
+import { openVectorDb, STORE_NAME } from './vectorDb';
+import { pack, scan, type ScanOptions } from './vectorScan';
 
 /**
  * Computes Cosine Similarity between two L2-normalized vectors (dot product).
@@ -39,6 +25,21 @@ export class VectorStore {
   private db: IDBDatabase | null = null;
   // In-memory cache of vector chunks to prevent repeated IndexedDB deserialization
   private cachedChunks: VectorChunk[] | null = null;
+
+  private generation = 0;
+  private revision = 0;
+  private worker?: Worker;
+  private seq = 0;
+  private pending = new Map<number, (results: SearchResult[]) => void>();
+
+  private invalidate() {
+    this.revision++;
+    this.cachedChunks = null;
+    this.worker?.terminate();
+    this.worker = undefined;
+    for (const done of this.pending.values()) done([]);
+    this.pending.clear();
+  }
 
   public getActiveWorkspaceId(): string {
     return this.currentWorkspaceId;
@@ -60,7 +61,8 @@ export class VectorStore {
         this.db.close();
         this.db = null;
       }
-      this.cachedChunks = null;
+      this.generation++;
+      this.invalidate();
     }
   }
 
@@ -70,17 +72,24 @@ export class VectorStore {
         this.db.close();
         this.db = null;
       }
-      this.cachedChunks = null;
+      this.generation++;
+      this.invalidate();
     }
   }
 
   private async getDb(): Promise<IDBDatabase> {
     if (this.db) return this.db;
+    const generation = this.generation;
     const db = await openVectorDb(this.getDbName());
+    if (generation !== this.generation) {
+      db.close();
+      throw new Error('Workspace changed');
+    }
+    if (this.db) { db.close(); return this.db; }
     db.onversionchange = () => {
       db.close();
       if (this.db === db) {
-        this.db = null;
+        this.closeConnection();
       }
     };
     this.db = db;
@@ -115,10 +124,11 @@ export class VectorStore {
     const db = await this.getDb();
 
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = db.transaction([STORE_NAME, 'versions'], 'readwrite');
       const store = tx.objectStore(STORE_NAME);
 
       for (const chunk of chunks) {
+        tx.objectStore('versions').delete(chunk.noteId);
         store.put(chunk);
       }
 
@@ -126,14 +136,7 @@ export class VectorStore {
       tx.onerror = () => reject(tx.error);
     });
 
-    // Invalidate / update memory cache
-    if (this.cachedChunks) {
-      const chunkMap = new Map(this.cachedChunks.map((c) => [c.id, c]));
-      for (const c of chunks) {
-        chunkMap.set(c.id, c);
-      }
-      this.cachedChunks = Array.from(chunkMap.values());
-    }
+    if (db === this.db) this.invalidate();
   }
 
   public async getNoteChunks(noteId: string): Promise<VectorChunk[]> {
@@ -153,62 +156,58 @@ export class VectorStore {
     });
   }
 
-  public async deleteNoteChunks(noteId: string): Promise<void> {
-    const existing = await this.getNoteChunks(noteId);
-    if (existing.length === 0) return;
-
+  // Seed the new manifest for vectors written by pre-manifest releases without rewriting the vectors.
+  async recordVersion(chunk: VectorChunk, valid: () => boolean) {
     const db = await this.getDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-
-      for (const chunk of existing) {
-        store.delete(chunk.id);
-      }
-
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-
-    if (this.cachedChunks) {
-      this.cachedChunks = this.cachedChunks.filter((c) => c.noteId !== noteId);
-    }
+    if (!valid() || db !== this.db) return;
+    const store = db.transaction('versions', 'readwrite').objectStore('versions');
+    store.put({ id: chunk.noteId, hash: chunk.sourceHash, model: chunk.modelKey, title: chunk.title });
   }
 
-  public async deleteNoteChunksByPrefix(prefix: string): Promise<void> {
-    const all = await this.getAllChunks();
-    const toDelete = all.filter(
-      (c) => c.noteId === prefix || c.noteId.startsWith(prefix + '/')
-    );
-    if (toDelete.length === 0) return;
-
+  async versions(): Promise<Array<{ id: string; hash: string; model: string; title: string }>> {
     const db = await this.getDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-
-      for (const chunk of toDelete) {
-        store.delete(chunk.id);
-      }
-
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+    return new Promise((resolve, reject) => {
+      const req = db.transaction('versions').objectStore('versions').getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
     });
-
-    if (this.cachedChunks) {
-      this.cachedChunks = this.cachedChunks.filter(
-        (c) => c.noteId !== prefix && !c.noteId.startsWith(prefix + '/')
-      );
-    }
   }
 
-  public getCachedChunksSync(): VectorChunk[] {
-    if (!this.cachedChunks) {
-      this.getAllChunks().catch(() => {});
-      return [];
-    }
-    return this.cachedChunks;
+  public async replaceNoteChunks(noteId: string, chunks: VectorChunk[], current = () => true, folder = false) {
+    const db = await this.getDb();
+    if (db !== this.db || !current()) return;
+    const committed = await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction([STORE_NAME, 'versions'], 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const index = store.index('noteId');
+      const versions = tx.objectStore('versions');
+      const first = chunks[0];
+      if (first) versions.put({ id: noteId, hash: first.sourceHash, model: first.modelKey, title: first.title });
+      else versions.delete(noteId);
+      const keys = index.getAllKeys(noteId);
+      keys.onsuccess = () => {
+        if (!current()) { tx.abort(); return; }
+        for (const key of keys.result) store.delete(key);
+        for (const chunk of chunks) store.put(chunk);
+      };
+      if (folder) {
+        versions.delete(IDBKeyRange.bound(noteId + '/', noteId + '/\uffff'));
+        const children = index.getAllKeys(IDBKeyRange.bound(noteId + '/', noteId + '/\uffff'));
+        children.onsuccess = () => { for (const key of children.result) store.delete(key); };
+      }
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => current() ? reject(tx.error) : resolve(false);
+    });
+    if (!committed || db !== this.db) return;
+    if (folder) return this.invalidate();
+    this.revision++;
+    this.cachedChunks = null;
+    // Send only a key. The worker reads the committed revision on the next query.
+    this.worker?.postMessage({ changed: noteId });
   }
+
+  deleteNoteChunks(noteId: string) { return this.replaceNoteChunks(noteId, []); }
+  deleteNoteChunksByPrefix(prefix: string) { return this.replaceNoteChunks(prefix, [], undefined, true); }
 
   public async getAllChunks(): Promise<VectorChunk[]> {
     if (this.cachedChunks) {
@@ -216,6 +215,7 @@ export class VectorStore {
     }
 
     const db = await this.getDb();
+    const revision = this.revision;
     const chunks = await new Promise<VectorChunk[]>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
@@ -225,6 +225,7 @@ export class VectorStore {
       req.onerror = () => reject(req.error);
     });
 
+    if (revision !== this.revision || db !== this.db) return [];
     this.cachedChunks = chunks;
     return chunks;
   }
@@ -232,46 +233,49 @@ export class VectorStore {
   public async purgeAllVectors(): Promise<void> {
     const db = await this.getDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const tx = db.transaction([STORE_NAME, 'versions'], 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.clear();
-
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      store.clear();
+      tx.objectStore('versions').clear();
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
     });
-
-    this.cachedChunks = [];
+    if (db === this.db) this.invalidate();
   }
 
-  public async getStats(): Promise<{ totalChunks: number; totalNotes: number }> {
-    const all = await this.getAllChunks();
-    const uniqueNotes = new Set(all.map((c) => c.noteId));
-    return {
-      totalChunks: all.length,
-      totalNotes: uniqueNotes.size,
-    };
+  async getStats(): Promise<{ totalChunks: number; totalNotes: number }> {
+    const db = await this.getDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME);
+      const store = tx.objectStore(STORE_NAME);
+      const count = store.count();
+      const cursor = store.index('noteId').openKeyCursor(null, 'nextunique');
+      let totalNotes = 0;
+      cursor.onsuccess = () => {
+        if (cursor.result) { totalNotes++; cursor.result.continue(); }
+      };
+      tx.oncomplete = () => resolve({ totalChunks: count.result, totalNotes });
+      tx.onabort = () => reject(tx.error);
+    });
   }
 
-  public async searchSimilar(
-    queryVector: number[],
-    topK = 5,
-    minSimilarity = 0.25
-  ): Promise<SearchResult[]> {
-    const allChunks = await this.getAllChunks();
-    const scored: SearchResult[] = [];
-
-    for (let i = 0; i < allChunks.length; i++) {
-      const chunk = allChunks[i];
-      if (chunk.vector && chunk.vector.length > 0) {
-        const similarity = cosineSimilarity(queryVector, chunk.vector);
-        if (similarity >= minSimilarity) {
-          scored.push({ chunk, similarity });
-        }
-      }
+  async searchSimilar(query: number[], topK = 5, min = 0.25, options: ScanOptions = {}): Promise<SearchResult[]> {
+    if (!query.length || topK < 1) return [];
+    if (typeof Worker === 'undefined') return scan(pack(await this.getAllChunks(), query.length), query, topK, min, options);
+    if (!this.worker) {
+      const worker = new Worker(new URL('./vector.worker.ts', import.meta.url), { type: 'module' });
+      this.worker = worker;
+      worker.onmessage = ({ data }) => {
+        this.pending.get(data.id)?.(data.results);
+        this.pending.delete(data.id);
+      };
+      worker.onerror = () => { if (worker === this.worker) this.invalidate(); };
     }
-
-    scored.sort((a, b) => b.similarity - a.similarity);
-    return scored.slice(0, topK);
+    const id = ++this.seq;
+    return new Promise(resolve => {
+      this.pending.set(id, resolve);
+      this.worker!.postMessage({ id, name: this.getDbName(), query, topK, min, options });
+    });
   }
 }
 

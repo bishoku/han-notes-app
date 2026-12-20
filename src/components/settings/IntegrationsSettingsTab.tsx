@@ -1,3 +1,4 @@
+import { SearchModelPicker } from '@/components/search/SearchModelPicker';
 /**
  * IntegrationsSettingsTab.tsx — Settings panel for configuring LLM Providers,
  * API Keys, and managing Local-First Vector Indexing with multi-language i18n support.
@@ -7,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useAiStore } from '@/store/aiStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { llmClient } from '@/services/ai/llmClient';
-import { embeddingService } from '@/services/ai/embeddingService';
+import { useNoteStore } from '@/store/noteStore';
 import {
   PROVIDER_PRESETS,
   type AiProvider,
@@ -31,6 +32,7 @@ import {
 import { cn } from '@/lib/utils';
 
 export const IntegrationsSettingsTab: React.FC = () => {
+  const totalNotes = useNoteStore(s => s.notes.length);
   const { t } = useTranslation();
   const activeWorkspace = useWorkspaceStore((s) => s.getActiveWorkspace());
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
@@ -53,6 +55,7 @@ export const IntegrationsSettingsTab: React.FC = () => {
   const [showKey, setShowKey] = useState(false);
   const [testStatus, setTestStatus] = useState<{ loading: boolean; success?: boolean; message?: string } | null>(null);
 
+  const credentialError = useAiStore(s => s.credentialError);
   const currentPreset = PROVIDER_PRESETS[settings.provider] || PROVIDER_PRESETS.openrouter;
 
   const handleProviderChange = (provider: AiProvider) => {
@@ -176,7 +179,7 @@ export const IntegrationsSettingsTab: React.FC = () => {
                 </button>
               </div>
               <p className="text-[10px] text-gray-400">
-                🔒 {t('aiApiKeyHint')}
+                {credentialError ? t('credentialError') : t('aiApiKeyHint')}
               </p>
             </div>
           )}
@@ -281,6 +284,35 @@ export const IntegrationsSettingsTab: React.FC = () => {
 
           <div className="h-px bg-gray-100 dark:bg-zinc-800 my-1" />
 
+        </>
+      )}
+      <div className="flex flex-col gap-2 text-xs">
+        <SearchModelPicker expanded />
+        <fieldset className="rounded-xl border border-gray-200 p-3 dark:border-zinc-700">
+          <legend className="px-1 font-semibold">{t('indexMode')}</legend>
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-zinc-800">
+            {(['eco', 'balanced', 'performance'] as const).map(mode => (
+              <button key={mode} type="button" aria-pressed={settings.indexingMode === mode}
+                onClick={() => updateSettings({ indexingMode: mode })}
+                className="cursor-pointer rounded-md py-2 text-[11px] font-medium aria-pressed:bg-white aria-pressed:text-mac-accent aria-pressed:shadow-sm dark:aria-pressed:bg-zinc-700">
+                {t('indexMode_' + mode)}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-gray-500 dark:text-zinc-400">
+            {t('indexHint_' + settings.indexingMode)} {t('indexAdaptive')}
+          </p>
+        </fieldset>
+        {settings.enabled && settings.semanticEnabled && (
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={settings.includeRelatedNotes}
+              onChange={e => updateSettings({ includeRelatedNotes: e.target.checked })} />
+            {t('includeRelatedNotes')}
+          </label>
+        )}
+      </div>
+      {(settings.semanticEnabled || vectorStats.totalChunks > 0) && (
+        <>
           {/* 6. Vector Database & Indexing Status */}
           <div className="p-4 rounded-2xl bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 flex flex-col gap-3.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -309,40 +341,15 @@ export const IntegrationsSettingsTab: React.FC = () => {
               )}
             </div>
 
-            {/* Embedding Model & Source Details */}
-            <div className="p-3 rounded-xl bg-white dark:bg-zinc-900/70 border border-gray-200/80 dark:border-zinc-800 flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
-                <div className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400">
-                  <Cpu size={13} className="text-purple-500 shrink-0" />
-                  <span className="font-medium">{t('aiEmbeddingModel')}:</span>
-                </div>
-                <span className="font-mono font-bold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded-md border border-purple-200/60 dark:border-purple-800/40">
-                  {embeddingService.getLoadedModel() || 'Xenova/multilingual-e5-small'}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
-                <div className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400">
-                  <Globe size={13} className="text-blue-500 shrink-0" />
-                  <span className="font-medium">{t('aiEmbeddingSource')}:</span>
-                </div>
-                <span className="font-semibold text-gray-700 dark:text-gray-300">
-                  {embeddingService.getLoadedModel() === 'Xenova/all-MiniLM-L6-v2'
-                    ? t('aiEmbeddingOffline')
-                    : t('aiEmbeddingMultilingual')}
-                </span>
-              </div>
-
               <p className="text-[10px] text-gray-400 dark:text-gray-500 leading-relaxed pt-1 border-t border-gray-100 dark:border-zinc-800/80">
-                💡 {t('aiEmbeddingStrategy')}
+                {t('searchWorkspaceSize', { count: totalNotes })}
               </p>
-            </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={reindexVault}
-                disabled={isIndexing}
+                disabled={isIndexing || !settings.semanticEnabled}
                 className="px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-700 border border-gray-200 dark:border-zinc-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 font-medium text-[11px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors shadow-2xs"
               >
                 <RotateCcw size={12} />

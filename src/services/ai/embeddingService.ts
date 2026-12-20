@@ -1,31 +1,30 @@
-/**
- * embeddingService.ts — Main thread bridge to the embedding Web Worker.
- *
- * Tracks which model was actually loaded by the worker (preferred vs fallback)
- * so the rest of the system can react to model changes (e.g. re-index vectors).
- */
-
-class EmbeddingService {
+export class EmbeddingService {
+  private queries = 0;
+  get querying() { return this.queries > 0; }
   private worker: Worker | null = null;
   private pendingRequests = new Map<string, { resolve: (val: any) => void; reject: (err: any) => void }>();
   private isReady = false;
   private onProgressCallback: ((progress: number, file?: string) => void) | null = null;
 
-  /** The model name actually loaded by the worker (may differ from requested if fallback was used) */
   private _loadedModel: string | null = null;
-  private onModelResolvedCallback: ((modelName: string) => void) | null = null;
+  private model = 'Xenova/all-MiniLM-L6-v2';
+
+  configure(name: string) {
+    if (name !== this.model) this.unload();
+    this.model = name;
+  }
+
+  install(): Promise<void> {
+    const worker = this.initWorker();
+    const id = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+      this.pendingRequests.set(id, { resolve, reject });
+      worker.postMessage({ type: 'INIT', id, modelName: this.model });
+    });
+  }
 
   public setProgressCallback(cb: (progress: number, file?: string) => void) {
     this.onProgressCallback = cb;
-  }
-
-  /**
-   * Register a callback to be notified when the worker resolves which model was actually loaded.
-   * This fires once after the first embedding operation or INIT, and reports the actual model name
-   * (which may be the fallback if the preferred model's CDN was unreachable).
-   */
-  public setModelResolvedCallback(cb: (modelName: string) => void) {
-    this.onModelResolvedCallback = cb;
   }
 
   /** Returns the model name that was actually loaded by the worker, or null if not yet loaded. */
@@ -43,13 +42,7 @@ class EmbeddingService {
       this.worker.onmessage = (e: MessageEvent) => {
         const { type, id, vectors, vector, error, progress, file, loadedModel } = e.data;
 
-        // Track which model was actually loaded (preferred or fallback)
-        if (loadedModel && loadedModel !== this._loadedModel) {
-          this._loadedModel = loadedModel;
-          if (this.onModelResolvedCallback) {
-            this.onModelResolvedCallback(loadedModel);
-          }
-        }
+        if (loadedModel) this._loadedModel = loadedModel;
 
         if (type === 'MODEL_DOWNLOAD_PROGRESS' && this.onProgressCallback) {
           this.onProgressCallback(progress, file);
@@ -75,12 +68,13 @@ class EmbeddingService {
 
       this.worker.onerror = (err) => {
         console.error('Embedding worker error:', err);
+        this.unload();
       };
     }
     return this.worker;
   }
 
-  public async embedTexts(texts: string[], modelName?: string): Promise<number[][]> {
+  public async embedTexts(texts: string[], modelName = this.model): Promise<number[][]> {
     if (texts.length === 0) return [];
     const worker = this.initWorker();
     const id = `batch_${Date.now()}_${Math.random()}`;
@@ -91,15 +85,15 @@ class EmbeddingService {
     });
   }
 
-  public async embedQuery(text: string, modelName?: string): Promise<number[]> {
+  public async embedQuery(text: string, modelName = this.model): Promise<number[]> {
     if (!text.trim()) return [];
     const worker = this.initWorker();
     const id = `query_${Date.now()}_${Math.random()}`;
-
-    return new Promise((resolve, reject) => {
+    this.queries++;
+    return new Promise<number[]>((resolve, reject) => {
       this.pendingRequests.set(id, { resolve, reject });
       worker.postMessage({ type: 'EMBED_QUERY', id, text, modelName });
-    });
+    }).finally(() => { this.queries--; });
   }
 
   public isModelReady(): boolean {
@@ -113,9 +107,28 @@ class EmbeddingService {
       this.worker = null;
       this.isReady = false;
       this._loadedModel = null;
+      for (const request of this.pendingRequests.values()) request.reject(new Error('Model unloaded'));
       this.pendingRequests.clear();
     }
   }
 }
 
-export const embeddingService = new EmbeddingService();
+export let embeddingService = new EmbeddingService();
+
+// A failed download or incompatible ONNX model must leave the live worker intact.
+export async function prepareModel(name: string, width: number, progress: (percent: number, file?: string) => void) {
+  const candidate = new EmbeddingService();
+  candidate.configure(name);
+  candidate.setProgressCallback(progress);
+  try {
+    await candidate.install();
+    const sample = await candidate.embedQuery('test');
+    if (sample.length !== width || !sample.every(Number.isFinite)) throw new Error('Unexpected embedding');
+    const previous = embeddingService;
+    embeddingService = candidate;
+    previous.unload();
+  } catch (error) {
+    candidate.unload();
+    throw error;
+  }
+}

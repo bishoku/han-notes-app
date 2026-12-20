@@ -123,6 +123,7 @@ export class LlmClient {
     };
 
     let response = await fetch(url, {
+      redirect: 'error',
       method: 'POST',
       headers,
       body: JSON.stringify(payloadWithTools),
@@ -136,6 +137,7 @@ export class LlmClient {
         const errText = await cloned.text();
         if (/tool|function/i.test(errText)) {
           response = await fetch(url, {
+            redirect: 'error',
             method: 'POST',
             headers,
             body: JSON.stringify({
@@ -244,7 +246,7 @@ export class LlmClient {
     signal?: AbortSignal
   ): Promise<StreamChatResult> {
     const cleanModel = model.replace(/^models\//, '');
-    const url = `${baseUrl.replace(/\/+$/, '')}/models/${cleanModel}:streamGenerateContent?key=${apiKey}&alt=sse`;
+    const url = `${baseUrl.replace(/\/+$/, '')}/models/${cleanModel}:streamGenerateContent?alt=sse`;
 
     const contents = messages
       .filter((m) => m.role !== 'system')
@@ -259,8 +261,9 @@ export class LlmClient {
       : undefined;
 
     const response = await fetch(url, {
+      redirect: 'error',
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         contents,
         systemInstruction,
@@ -351,6 +354,7 @@ export class LlmClient {
       }));
 
     const response = await fetch(url, {
+      redirect: 'error',
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -436,6 +440,7 @@ export class LlmClient {
     const url = `${baseUrl.replace(/\/+$/, '')}/api/chat`;
 
     let response = await fetch(url, {
+      redirect: 'error',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -457,6 +462,7 @@ export class LlmClient {
         const errText = await cloned.text();
         if (/tool/i.test(errText)) {
           response = await fetch(url, {
+            redirect: 'error',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
