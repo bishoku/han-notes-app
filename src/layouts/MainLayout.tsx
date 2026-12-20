@@ -56,7 +56,11 @@ export const MainLayout: React.FC = () => {
   const initPreferences = useUiStore(s => s.initPreferences);
   const setSearchModalOpen = useUiStore(s => s.setSearchModalOpen);
   const loadVault = useNoteStore(s => s.loadVault);
-  const { initAiStore } = useAiStore();
+  const { initAiStore, epoch, currentSessionId, workspaceId } = useAiStore();
+  const chatNote = useNoteStore(s => s.currentNoteId);
+  useEffect(() => {
+    if (workspaceId) useAiStore.getState().syncActiveNoteSession(chatNote);
+  }, [workspaceId, chatNote]);
   const [startup, setStartup] = useState<'loading' | 'slow' | 'failed' | 'select' | 'ready'>('loading');
   const [clipperModalOpen, setClipperModalOpen] = useState(false);
 
@@ -276,7 +280,7 @@ export const MainLayout: React.FC = () => {
         </div>
         {isNotesRoute && rightPanelOpen && <RightPanel />}
         <Suspense fallback={null}>
-          <ChatDrawer />
+          <ChatDrawer key={JSON.stringify([epoch, currentSessionId])} />
         </Suspense>
       </div>
 

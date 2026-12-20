@@ -43,7 +43,8 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const isEnglish = i18n.language === 'en';
-  const { settings } = useAiStore();
+  const { settings, epoch, workspaceId } = useAiStore();
+
 
   const [prompt, setPrompt] = useState('');
   const [generatedText, setGeneratedText] = useState('');
@@ -57,6 +58,13 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  useEffect(() => {
+    const unsubscribe = useAiStore.subscribe(state=>{
+      if (state.epoch !== epoch || state.settings !== settings) abortControllerRef.current?.abort();
+    });
+    return () => { unsubscribe(); abortControllerRef.current?.abort(); };
+  }, [epoch, settings, isOpen, surroundingContext?.noteId]);
+
   // Focus textarea on open
   useEffect(() => {
     if (isOpen) {
@@ -68,7 +76,7 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
       setError(null);
       setTimeout(() => textareaRef.current?.focus(), 100);
     }
-  }, [isOpen]);
+  }, [isOpen, epoch, surroundingContext?.noteId]);
 
   // Handle escape to close
   useEffect(() => {
@@ -98,7 +106,7 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
 
   const handleGenerate = async (customPrompt?: string) => {
     const targetPrompt = customPrompt || prompt;
-    if (!targetPrompt.trim() || isStreaming) return;
+    if (!settings.enabled || !workspaceId || !targetPrompt.trim() || isStreaming) return;
 
     setError(null);
     setGeneratedText('');
@@ -111,17 +119,6 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
     abortControllerRef.current = abortController;
 
     try {
-      // Build specialized Ghostwriter prompt with local document context
-      const docContext = surroundingContext
-        ? isEnglish
-          ? `DOCUMENT CONTEXT:\nActive Note Title: "${surroundingContext.noteTitle}"\nPreceding Text in Note:\n${surroundingContext.beforeText.slice(-1000)}\n\nSubsequent Text in Note:\n${surroundingContext.afterText.slice(0, 1000)}\n`
-          : `DOKÜMAN BAĞLAMI:\nNot Başlığı: "${surroundingContext.noteTitle}"\nNotta Öncesinde Yer Alan Metin:\n${surroundingContext.beforeText.slice(-1000)}\n\nNotta Sonrasında Yer Alan Metin:\n${surroundingContext.afterText.slice(0, 1000)}\n`
-        : '';
-
-      const ghostwriterSystemPrompt = isEnglish
-        ? `You are the HAN AI Ghostwriter. The user is writing a document and requests content to be inserted at a specific line position in their note.\n${docContext}\nCRITICAL INSTRUCTION: Output ONLY the exact Markdown content to be inserted directly into the document. Do NOT write conversational greetings or pleasantries like "Sure! Here is the paragraph:". Start directly with the markdown text (paragraphs, bullet lists, headers, tables, etc.).`
-        : `Sen HAN Not Defteri Yapay Zeka Yazıcısısın (Ghostwriter). Kullanıcı dokümanın arasına yeni bir içerik eklemek istiyor.\n${docContext}\nKRİTİK TALİMAT: Yalnızca doğrudan dokümana eklenebilecek saf Markdown içeriği üret. Başında veya sonunda "İşte istediğiniz paragraf:" gibi sohbet cümleleri ASLA kurma. Doğrudan biçimlendirilmiş markdown metnini (paragraflar, maddeler, başlıklar, tablolar) üret.`;
-
       let accumulatedContent = '';
       let accumulatedReasoning = '';
 
@@ -129,13 +126,13 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
         ? {
             id: surroundingContext.noteId,
             title: surroundingContext.noteTitle,
-            content: `${surroundingContext.beforeText}\n${surroundingContext.afterText}`,
+            content: `${surroundingContext.beforeText}\n<cursor>\n${surroundingContext.afterText}`,
           }
         : undefined;
 
       const overrideSettings = {
         ...settings,
-        systemPrompt: ghostwriterSystemPrompt,
+        systemPrompt: '',
       };
 
       const result = await ragService.query(
@@ -154,7 +151,11 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
           setReasoningText(accumulatedReasoning);
           setIsThinking(true);
         },
-        abortController.signal
+        abortController.signal,
+        {inline:true, mode:'note', check:()=>{
+          if (useAiStore.getState().epoch!==epoch || useAiStore.getState().settings!==settings) abortController.abort();
+          abortController.signal.throwIfAborted();
+        }}
       );
 
       if (result.response) {
@@ -179,7 +180,7 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
   };
 
   const handleApply = () => {
-    if (!generatedText.trim()) return;
+    if (!workspaceId || epoch !== useAiStore.getState().epoch || !generatedText.trim()) return;
     // Guaranteed pure & syntactically balanced markdown — auto-fixes unclosed fences, math, inline tokens
     const { sanitized } = sanitizeAndFixMarkdown(generatedText);
     if (sanitized) {

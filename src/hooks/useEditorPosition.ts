@@ -40,11 +40,11 @@ function capture(view: EditorView, viewport: HTMLElement) {
 // Session-only coordinates. Never retain document contents or editor instances.
 const positions = new Map<string, ReturnType<typeof capture>>();
 
-let destination: { key: string; line: number; terms: string[]; passage?: string } | undefined;
-export function requestSearchLine(item: SearchMatchItem) {
+let destination: { key: string; line: number; terms: string[]; passage?: string; verify?: (text:string)=>boolean } | undefined;
+export function requestSearchLine(item: Pick<SearchMatchItem,'noteId'|'lineNumber'|'matchedKeywords'|'matchType'|'snippet'>, verify?: (text:string)=>boolean) {
   const key = JSON.stringify([useWorkspaceStore.getState().activeWorkspaceId, item.noteId]);
   const target = item.lineNumber === undefined ? undefined : {
-    key, line: item.lineNumber, terms: item.matchedKeywords,
+    key, verify, line: item.lineNumber, terms: item.matchedKeywords,
     passage: item.matchType === 'semantic' ? item.snippet : undefined,
   };
   destination = target;
@@ -55,9 +55,10 @@ export function requestSearchLine(item: SearchMatchItem) {
 
 function jump(key: string, view: EditorView) {
   if (destination?.key !== key) return false;
-  const { line, terms, passage } = destination;
+  const { line, terms, passage, verify } = destination;
   destination = undefined;
   const doc = view.state.doc;
+  if (verify && !verify(doc.toString())) return false;
   const row = doc.line(Math.min(doc.lines, line + 1));
   const start = passage ? row.text.indexOf(passage.split('\n')[0]) : -1;
   const ranges = start >= 0 && passage

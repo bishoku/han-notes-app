@@ -33,6 +33,8 @@ export interface VectorChunk {
 }
 
 export interface Citation {
+  lineNumber?: number;
+  sourceHash?: string;
   noteId: string;
   title: string;
   heading?: string;
@@ -62,9 +64,15 @@ export interface ChatMessage {
   timestamp: number;
   citations?: Citation[];
   error?: boolean;
+  scope?: string;
+  notice?: string;
+  inputTokens?: number;
 }
 
+export type ContextMode = 'none' | 'note' | 'workspace' | 'tools';
 export interface ChatSession {
+  workspaceId: string;
+  mode?: ContextMode;
   id: string;
   noteId: string | null; // null for global/workspace chat, string for note-specific chat
   title: string;

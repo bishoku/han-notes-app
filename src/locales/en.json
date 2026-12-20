@@ -437,7 +437,7 @@
   "aiAssistantTitle": "HAN Assistant",
   "aiAssistantSubtitle": "Chat with your notes, ask questions, and discover connected decisions.",
   "aiEmptyTitle": "Chat with Your Notes",
-  "aiEmptyDesc": "Your entire knowledge base, decisions, and tasks are indexed to answer your questions.",
+  "aiEmptyDesc": "Choose what to share with your AI provider before asking a question.",
   "aiQuickSummarize": "Summarize this open note",
   "aiQuickSummarizePrompt": "Please summarize this currently open note \"{{title}}\" and list the key takeaways as bullet points.",
   "aiQuickTasks": "Show open tasks and to-dos",

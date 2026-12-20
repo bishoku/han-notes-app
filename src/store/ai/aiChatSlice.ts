@@ -1,225 +1,188 @@
-import { ragService, type ActiveNoteContext, type AttachedNoteContext } from '@/services/ai/ragService';
+import { ragService, modeFor } from '@/services/ai/ragService';
+import type { Passage } from '@/services/ai/assistantSearch';
+import { vectorStore } from '@/services/ai/vectorStore';
 import { storage } from '@/services/storage';
 import { useNoteStore } from '@/store/noteStore';
-import type { ChatMessage, ChatSession } from '@/services/ai/types';
-import { type AiState, persistSessions } from './types';
+import { useEditorDraft } from '@/store/editorDraft';
+import type { ChatMessage } from '@/services/ai/types';
+import type { AiState } from './types';
 
 export const createChatSlice = (
   set: (partial: Partial<AiState> | ((state: AiState) => Partial<AiState>)) => void,
-  get: () => AiState
+  get: () => AiState,
 ) => ({
   sendMessage: async (text: string) => {
-    const { settings, sessions, currentSessionId } = get();
-    if (!text.trim() || !currentSessionId) return;
-
-    let targetSession = sessions.find((s) => s.id === currentSessionId);
-    if (!targetSession) {
-      const newId = get().createSession();
-      targetSession = get().sessions.find((s) => s.id === newId)!;
-    }
-
-    const userMessageId = `msg_u_${Date.now()}`;
-    const assistantMessageId = `msg_a_${Date.now()}`;
-
-    const userMsg: ChatMessage = {
-      id: userMessageId,
-      sessionId: targetSession.id,
-      role: 'user',
-      content: text.trim(),
-      timestamp: Date.now(),
-    };
-
-    const assistantPlaceholder: ChatMessage = {
-      id: assistantMessageId,
-      sessionId: targetSession.id,
-      role: 'assistant',
-      content: '',
-      reasoning: '',
-      isThinking: false,
-      timestamp: Date.now(),
-    };
-
-    // Auto-update session title from first prompt if it is default
-    const isDefaultTitle = targetSession.title.includes('Yeni Sohbet') || targetSession.title.includes('New Conversation');
-    const updatedTitle = (isDefaultTitle && targetSession.messages.length === 0)
-      ? text.trim().slice(0, 32) + (text.trim().length > 32 ? '...' : '')
-      : targetSession.title;
-
-    const updatedMessages = [...targetSession.messages, userMsg, assistantPlaceholder];
-    const sessionWithUserMsg: ChatSession = {
-      ...targetSession,
-      title: updatedTitle,
-      updatedAt: Date.now(),
-      messages: updatedMessages,
-    };
-
-    const newSessions = sessions.map((s) => (s.id === targetSession!.id ? sessionWithUserMsg : s));
-    set({
-      sessions: newSessions,
-      isStreaming: true,
-    });
-    persistSessions(newSessions, get().activeSessionIdByNote);
+    const { settings, sessions, currentSessionId, workspaceId, epoch, isStreaming } = get();
+    const target = sessions.find((s) => s.id === currentSessionId);
+    const note = useNoteStore.getState();
+    if (
+      !text.trim() ||
+      !settings.enabled ||
+      isStreaming ||
+      !workspaceId ||
+      !target ||
+      target.workspaceId !== workspaceId ||
+      target.noteId !== note.currentNoteId ||
+      workspaceId !== vectorStore.getActiveWorkspaceId()
+    )
+      return;
 
     const controller = new AbortController();
-    set({ abortController: controller });
-
+    const { signal } = controller;
+    const mode = modeFor(settings, target.mode);
+    const ids = mode === 'none' ? [] : target.attachedNoteIds;
+    // Never copy endpoint credentials or signed URLs into the conversation log.
+    const base = settings.baseUrl;
+    const privateEndpoint = /[?#@]/.test(base);
+    const scope = JSON.stringify([
+      settings.provider,
+      privateEndpoint ? crypto.randomUUID() : base,
+      settings.model,
+      mode,
+      ids,
+    ]);
+    const pending = useEditorDraft.getState().pending;
+    const current = note.notes.find((n) => n.id === target.noteId);
+    const active =
+      mode !== 'none' && current
+        ? {
+            id: current.id,
+            title: current.title,
+            content: pending?.id === current.id ? pending.text : note.currentNoteContent,
+          }
+        : undefined;
+    const check = () => {
+      const state = get();
+      const session = state.sessions.find((s) => s.id === target.id);
+      if (
+        state.epoch !== epoch ||
+        state.workspaceId !== workspaceId ||
+        state.settings !== settings ||
+        state.abortController !== controller ||
+        state.currentSessionId !== target.id ||
+        !session ||
+        session.attachedNoteIds !== target.attachedNoteIds ||
+        target.noteId !== useNoteStore.getState().currentNoteId ||
+        workspaceId !== vectorStore.getActiveWorkspaceId()
+      )
+        controller.abort();
+      signal.throwIfAborted();
+    };
+    const now = Date.now();
+    const user: ChatMessage = {
+      id: 'u_' + crypto.randomUUID(),
+      sessionId: target.id,
+      role: 'user',
+      content: text.trim(),
+      timestamp: now,
+      scope,
+    };
+    const answer: ChatMessage = { ...user, id: 'a_' + crypto.randomUUID(), role: 'assistant', content: '' };
+    const messages = [...target.messages, user, answer];
+    const update = (patch: Partial<ChatMessage>, done = false) => {
+      if (get().abortController !== controller) return;
+      set((state) => ({
+        sessions: state.sessions.map((s) =>
+          s.id !== target.id
+            ? s
+            : { ...s, messages: s.messages.map((m) => (m.id === answer.id ? { ...m, ...patch } : m)) },
+        ),
+        ...(done ? { isStreaming: false, abortController: null } : {}),
+      }));
+    };
+    set({
+      sessions: sessions.map((s) =>
+        s !== target
+          ? s
+          : {
+              ...s,
+              messages,
+              updatedAt: now,
+              title:
+                !s.messages.length && /Yeni Sohbet|New Conversation/.test(s.title)
+                  ? user.content.slice(0, 40)
+                  : s.title,
+            },
+      ),
+      isStreaming: true,
+      abortController: controller,
+    });
+    let frame: number | undefined;
+    let buffer = '';
     try {
-      // 1. Build conversation history from target session
-      const chatHistory = targetSession.messages.map((m) => ({ role: m.role, content: m.content }));
-
-      // 2. Dynamically resolve currently open active note
-      const noteStoreState = useNoteStore.getState();
-      let activeNoteContext: ActiveNoteContext | undefined = undefined;
-      if (noteStoreState.currentNoteId && noteStoreState.currentNoteContent) {
-        const foundNote = noteStoreState.notes.find((n) => n.id === noteStoreState.currentNoteId);
-        const title = foundNote?.title || noteStoreState.currentNoteId.split('/').pop() || noteStoreState.currentNoteId;
-        activeNoteContext = {
-          id: noteStoreState.currentNoteId,
-          title,
-          content: noteStoreState.currentNoteContent,
-        };
+      const history: ChatMessage[] = [];
+      for (const message of target.messages.slice(-10).reverse()) {
+        if (message.scope !== scope) break;
+        if (message.error || !message.content) break;
+        history.unshift(message);
       }
-
-      // 3. Resolve full contents of manually attached notes
-      const extraNotesContext: AttachedNoteContext[] = [];
-      for (const attachedId of targetSession.attachedNoteIds) {
-        if (activeNoteContext && attachedId === activeNoteContext.id) {
-          // Avoid duplicate if it's already the active note
-          continue;
-        }
-        try {
-          const content = await storage.readNote(attachedId);
-          const foundNote = noteStoreState.notes.find((n) => n.id === attachedId);
-          const title = foundNote?.title || attachedId.split('/').pop() || attachedId;
-          if (content.trim()) {
-            extraNotesContext.push({
-              id: attachedId,
-              title,
-              content,
-            });
-          }
-        } catch (readErr) {
-          console.warn(`Failed to read attached note ${attachedId}:`, readErr);
-        }
+      const extra: Passage[] = [];
+      for (const id of ids.slice(0, 12)) {
+        check();
+        const item = note.notes.find((n) => n.id === id);
+        if (!item || id === current?.id) continue;
+        const content = await storage.readNote(id).catch(() => undefined);
+        check();
+        if (content?.trim()) extra.push({ id, title: item.title, content });
       }
-
-      let accumulatedContent = '';
-      let accumulatedReasoning = '';
-      let isThinking = false;
-      let rafId: number | null = null;
-
-      const scheduleFlush = () => {
-        if (rafId !== null) return;
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          set((state) => {
-            const currentSessions = state.sessions.map((s) => {
-              if (s.id === targetSession!.id) {
-                const msgs = s.messages.map((m) =>
-                  m.id === assistantMessageId
-                    ? {
-                        ...m,
-                        content: accumulatedContent,
-                        reasoning: accumulatedReasoning,
-                        isThinking,
-                      }
-                    : m
-                );
-                return { ...s, messages: msgs };
-              }
-              return s;
-            });
-            return { sessions: currentSessions };
-          });
-        });
-      };
-
-      const { response, reasoning, thinkingTimeMs, citations } = await ragService.query(
-        text.trim(),
+      const result = await ragService.query(
+        user.content,
         settings,
-        chatHistory,
-        activeNoteContext,
-        extraNotesContext,
-        (contentChunk) => {
-          accumulatedContent += contentChunk;
-          isThinking = false;
-          scheduleFlush();
+        history,
+        active,
+        extra,
+        (chunk) => {
+          if (signal.aborted) return;
+          buffer += chunk;
+          frame ??= requestAnimationFrame(() => {
+            frame = undefined;
+            if (!signal.aborted) update({ content: buffer });
+          });
         },
-        (reasoningChunk) => {
-          accumulatedReasoning += reasoningChunk;
-          isThinking = true;
-          scheduleFlush();
-        },
-        controller.signal
+        undefined,
+        signal,
+        { mode, check, missing: ids.length - extra.length },
       );
-
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-
-      // Final update with citations & reasoning metadata
-      set((state) => {
-        const finalSessions = state.sessions.map((s) => {
-          if (s.id === targetSession!.id) {
-            const msgs = s.messages.map((m) =>
-              m.id === assistantMessageId
-                ? {
-                    ...m,
-                    content: response,
-                    reasoning: reasoning || accumulatedReasoning,
-                    thinkingTimeMs,
-                    isThinking: false,
-                    citations,
-                  }
-                : m
-            );
-            return { ...s, messages: msgs, updatedAt: Date.now() };
-          }
-          return s;
-        });
-        persistSessions(finalSessions, state.activeSessionIdByNote);
-        return { sessions: finalSessions, isStreaming: false, abortController: null };
-      });
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        set({ isStreaming: false, abortController: null });
-        return;
-      }
-      set((state) => {
-        const erroredSessions = state.sessions.map((s) => {
-          if (s.id === targetSession!.id) {
-            const msgs = s.messages.map((m) =>
-              m.id === assistantMessageId
-                ? { ...m, content: `Hata: ${err?.message || 'Yanıt alınırken bir sorun oluştu.'}`, error: true }
-                : m
-            );
-            return { ...s, messages: msgs, updatedAt: Date.now() };
-          }
-          return s;
-        });
-        persistSessions(erroredSessions, state.activeSessionIdByNote);
-        return { sessions: erroredSessions, isStreaming: false, abortController: null };
-      });
+      check();
+      update(
+        {
+          content: result.response || buffer,
+          citations: result.citations,
+          notice: result.notice,
+          inputTokens: result.inputTokens,
+        },
+        true,
+      );
+    } catch (error) {
+      update({ error: true, content: signal.aborted ? buffer : String(error) }, true);
+    } finally {
+      if (frame !== undefined) cancelAnimationFrame(frame);
     }
   },
 
   stopStreaming: () => {
-    const { abortController } = get();
-    if (abortController) {
-      abortController.abort();
-      set({ abortController: null, isStreaming: false });
-    }
+    if (!get().abortController) return;
+    get().abortController?.abort();
+    set((state) => ({
+      abortController: null,
+      isStreaming: false,
+      sessions: state.sessions.map((s) =>
+        s.id !== state.currentSessionId
+          ? s
+          : {
+              ...s,
+              messages: s.messages.map((m, i) => (i === s.messages.length - 1 ? { ...m, error: true } : m)),
+            },
+      ),
+    }));
   },
 
   clearChat: () => {
-    const { sessions, currentSessionId } = get();
-    if (!currentSessionId) return;
-
-    const updatedSessions = sessions.map((s) =>
-      s.id === currentSessionId ? { ...s, messages: [], updatedAt: Date.now() } : s
-    );
-    set({ sessions: updatedSessions });
-    persistSessions(updatedSessions, get().activeSessionIdByNote);
+    get().stopStreaming();
+    set((state) => ({
+      sessions: state.sessions.map((s) =>
+        s.id === state.currentSessionId ? { ...s, messages: [], updatedAt: Date.now() } : s,
+      ),
+    }));
   },
 });

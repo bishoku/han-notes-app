@@ -156,9 +156,11 @@ export const useNoteStore = create<NoteState>((set, get) => ({
   },
 
   switchVault: async () => {
+    const assistant = useAiStore.getState();
     try {
       await requireSavedDraft();
       clearDebounceTimers();
+      assistant.suspendChats();
       const selected = await storage.selectVaultFolder();
       if (selected) {
         indexingCoordinator.cancelPendingUpdates();
@@ -180,6 +182,9 @@ export const useNoteStore = create<NoteState>((set, get) => ({
     } catch (e) {
       console.error('Failed to switch vault:', e);
       return false;
+    } finally {
+      if (assistant.workspaceId && useAiStore.getState().epoch === assistant.epoch + 1)
+        await assistant.bindChats(assistant.workspaceId);
     }
   },
 

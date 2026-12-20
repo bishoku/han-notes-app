@@ -69,16 +69,17 @@ export class LlmClient {
   ): Promise<StreamChatResult> {
     const { provider, apiKey, baseUrl, model, temperature } = settings;
     const parser = new ReasoningStreamParser();
+    const cap = Math.max(1, Math.min(settings.maxTokens || 2048, 4096));
 
     if (provider === 'gemini') {
-      return this.streamGemini(baseUrl, apiKey, model, messages, temperature, parser, onChunk, onReasoningChunk, signal);
+      return this.streamGemini(baseUrl, apiKey, model, messages, temperature, parser, onChunk, onReasoningChunk, signal, cap);
     } else if (provider === 'anthropic') {
-      return this.streamAnthropic(baseUrl, apiKey, model, messages, temperature, parser, onChunk, onReasoningChunk, signal);
+      return this.streamAnthropic(baseUrl, apiKey, model, messages, temperature, parser, onChunk, onReasoningChunk, signal, cap);
     } else if (provider === 'ollama') {
-      return this.streamOllama(baseUrl, model, messages, temperature, parser, onChunk, onReasoningChunk, signal);
+      return this.streamOllama(baseUrl, model, messages, temperature, parser, onChunk, onReasoningChunk, signal, cap);
     } else {
       // Default: OpenAI / OpenRouter / Custom compatible endpoint (vLLM, LM Studio, Qwen)
-      return this.streamOpenAiCompatible(baseUrl, apiKey, model, messages, temperature, provider, parser, onChunk, onReasoningChunk, signal);
+      return this.streamOpenAiCompatible(baseUrl, apiKey, model, messages, temperature, provider, parser, onChunk, onReasoningChunk, signal, cap);
     }
   }
 
@@ -94,7 +95,8 @@ export class LlmClient {
     parser: ReasoningStreamParser,
     onChunk: (text: string) => void,
     onReasoningChunk?: (text: string) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    maxTokens = 2048
   ): Promise<StreamChatResult> {
     const url = baseUrl.endsWith('/chat/completions')
       ? baseUrl
@@ -116,6 +118,7 @@ export class LlmClient {
     const payloadWithTools = {
       model,
       messages,
+      max_tokens: maxTokens,
       temperature: temperature ?? 0.7,
       stream: true,
       tools: [SUBMIT_FINAL_RESPONSE_TOOL],
@@ -143,6 +146,7 @@ export class LlmClient {
             body: JSON.stringify({
               model,
               messages,
+              max_tokens: maxTokens,
               temperature: temperature ?? 0.7,
               stream: true,
             }),
@@ -243,7 +247,8 @@ export class LlmClient {
     parser: ReasoningStreamParser,
     onChunk: (text: string) => void,
     onReasoningChunk?: (text: string) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    maxTokens = 2048
   ): Promise<StreamChatResult> {
     const cleanModel = model.replace(/^models\//, '');
     const url = `${baseUrl.replace(/\/+$/, '')}/models/${cleanModel}:streamGenerateContent?alt=sse`;
@@ -268,6 +273,7 @@ export class LlmClient {
         contents,
         systemInstruction,
         generationConfig: {
+          maxOutputTokens: maxTokens,
           temperature: temperature ?? 0.7,
         },
       }),
@@ -341,7 +347,8 @@ export class LlmClient {
     parser: ReasoningStreamParser,
     onChunk: (text: string) => void,
     onReasoningChunk?: (text: string) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    maxTokens = 2048
   ): Promise<StreamChatResult> {
     const url = `${baseUrl.replace(/\/+$/, '')}/messages`;
 
@@ -366,7 +373,7 @@ export class LlmClient {
         model,
         messages: chatMessages,
         system: systemMsg?.content,
-        max_tokens: 4096,
+        max_tokens: maxTokens,
         temperature: temperature ?? 0.7,
         stream: true,
       }),
@@ -435,7 +442,8 @@ export class LlmClient {
     parser: ReasoningStreamParser,
     onChunk: (text: string) => void,
     onReasoningChunk?: (text: string) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    maxTokens = 2048
   ): Promise<StreamChatResult> {
     const url = `${baseUrl.replace(/\/+$/, '')}/api/chat`;
 
@@ -447,6 +455,7 @@ export class LlmClient {
         model,
         messages,
         options: {
+          num_predict: maxTokens,
           temperature: temperature ?? 0.7,
         },
         tools: [SUBMIT_FINAL_RESPONSE_TOOL],
@@ -469,6 +478,7 @@ export class LlmClient {
               model,
               messages,
               options: {
+                num_predict: maxTokens,
                 temperature: temperature ?? 0.7,
               },
               stream: true,

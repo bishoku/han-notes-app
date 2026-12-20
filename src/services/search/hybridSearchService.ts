@@ -47,7 +47,7 @@ class HybridSearchService {
     this.pending.clear();
   }
 
-  private lexical(query: string, filter: SearchFilterType, scope: Scope) {
+  lexical(query: string, filter: SearchFilterType, scope: Scope) {
     if (!this.worker) {
       this.worker = new Worker(new URL('./text.worker.ts', import.meta.url), { type: 'module' });
       const worker = this.worker;

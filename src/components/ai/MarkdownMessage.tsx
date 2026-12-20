@@ -4,7 +4,7 @@
  * and renders interactive citation badges ([1], [2]) linking to vault notes.
  */
 import React, { useMemo } from 'react';
-import { marked, Renderer } from 'marked';
+import { Marked, Renderer } from 'marked';
 import { ThinkingBlock } from './ThinkingBlock';
 import { stripReasoning } from '@/services/ai/reasoningParser';
 import { useNoteStore } from '@/store/noteStore';
@@ -19,7 +19,7 @@ interface MarkdownMessageProps {
   isThinking?: boolean;
   isStreaming?: boolean;
   citations?: Citation[];
-  onCitationClick?: (noteId: string) => void;
+  onCitationClick?: (source: Citation) => void;
 }
 
 // Custom renderer to ensure tables are always wrapped in a self-contained horizontally-scrollable box
@@ -56,7 +56,8 @@ customRenderer.table = function (token: any) {
 };
 
 // Configure marked options with custom renderer
-marked.use({
+const marked = new Marked({
+
   renderer: customRenderer,
   gfm: true,
   breaks: true,
@@ -85,7 +86,8 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
     text = text.replace(/\[\[(?:Kaynak|Source)?\s*(\d+)\]\]/gi, (_match, p1) => {
       const idx = parseInt(p1, 10);
       const citation = citations && citations[idx - 1];
-      const noteId = citation ? citation.noteId : '';
+      if (!citation) return _match;
+      const noteId = citation.noteId;
       const tooltip = citation ? `${citation.title}${citation.heading ? ` > ${citation.heading}` : ''}` : `Kaynak ${idx}`;
       return `<span role="button" tabindex="0" class="ai-citation-pill cursor-pointer" data-citation-idx="${idx}" data-note-id="${escapeHtml(noteId)}" title="${escapeHtml(tooltip)}">[${idx}]</span>`;
     });
@@ -94,7 +96,8 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
     text = text.replace(/\[(?:Kaynak|Source)?\s*(\d+)\](?!\()/gi, (_match, p1) => {
       const idx = parseInt(p1, 10);
       const citation = citations && citations[idx - 1];
-      const noteId = citation ? citation.noteId : '';
+      if (!citation) return _match;
+      const noteId = citation.noteId;
       const tooltip = citation ? `${citation.title}${citation.heading ? ` > ${citation.heading}` : ''}` : `Kaynak ${idx}`;
       return `<span role="button" tabindex="0" class="ai-citation-pill cursor-pointer" data-citation-idx="${idx}" data-note-id="${escapeHtml(noteId)}" title="${escapeHtml(tooltip)}">[${idx}]</span>`;
     });
@@ -112,7 +115,23 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
   const html = useMemo(() => {
     if (!processedMarkdown) return '';
     try {
-      return sanitizeHtml(marked.parse(processedMarkdown) as string);
+      const template = document.createElement('template');
+      template.innerHTML = marked.parse(processedMarkdown) as string;
+      template.content.querySelectorAll('img,video,audio,source,svg,style,link,iframe,object').forEach(el=>{
+        const url = el.getAttribute('src') ?? '';
+        if (el.tagName==='IMG' && /^https?:\/\//i.test(url)) {
+          const a = document.createElement('a');
+          a.textContent=el.getAttribute('alt') || url;
+          a.href=url;
+          a.target='_blank';
+          a.rel='noopener noreferrer';
+          el.replaceWith(a);
+        } else el.remove();
+      });
+      template.content.querySelectorAll('*').forEach(el=>{
+        for (const attr of ['style','background','src','srcset','poster','ping']) el.removeAttribute(attr);
+      });
+      return sanitizeHtml(template.innerHTML);
     } catch {
       return escapeHtml(processedMarkdown);
     }
@@ -127,17 +146,8 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
     if (citationBtn) {
       e.preventDefault();
       e.stopPropagation();
-      const noteId = citationBtn.getAttribute('data-note-id');
-      const idxStr = citationBtn.getAttribute('data-citation-idx');
-
-      if (noteId && onCitationClick) {
-        onCitationClick(noteId);
-      } else if (idxStr && citations && onCitationClick) {
-        const idx = parseInt(idxStr, 10);
-        if (idx > 0 && idx <= citations.length) {
-          onCitationClick(citations[idx - 1].noteId);
-        }
-      }
+      const idx = Number(citationBtn.getAttribute('data-citation-idx'));
+      if (Number.isInteger(idx) && citations?.[idx-1]) onCitationClick?.(citations[idx-1]);
       return;
     }
 
@@ -148,7 +158,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
       e.stopPropagation();
       const targetTitle = wikilinkEl.getAttribute('data-wikilink');
       if (targetTitle) {
-        const { notes, selectNote, createNote } = useNoteStore.getState();
+        const { notes, selectNote } = useNoteStore.getState();
         const targetNote = notes.find(
           (n) =>
             n.id.toLowerCase() === targetTitle.toLowerCase() ||
@@ -159,11 +169,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
         if (targetNote) {
           selectNote(targetNote.id);
           window.location.hash = `/notes/${encodeURIComponent(targetNote.id)}`;
-        } else {
-          createNote(targetTitle).then((newId) => {
-            window.location.hash = `/notes/${encodeURIComponent(newId)}`;
-          });
-        }
+        } else return;
         useUiStore.getState().setViewMode('notes');
       }
       return;

@@ -4,14 +4,12 @@ import { searchModel } from '@/services/ai/searchModels';
 import { prepareModel } from '@/services/ai/embeddingService';
 import { vectorStore } from '@/services/ai/vectorStore';
 import { useNoteStore } from '@/store/noteStore';
-import type { AiSettings, ChatSession } from '@/services/ai/types';
+import type { AiSettings } from '@/services/ai/types';
 import {
   type AiState,
   DEFAULT_SETTINGS,
+  LEGACY_PROMPT,
   STORAGE_KEY_SETTINGS,
-  STORAGE_KEY_SESSIONS,
-  STORAGE_KEY_ACTIVE_NOTE_MAP,
-  persistSessions,
 } from './types';
 
 export const createSettingsSlice = (
@@ -26,6 +24,7 @@ export const createSettingsSlice = (
         const parsed = JSON.parse(raw);
         const { encryptedKey, ...values } = parsed;
         const settings = { ...DEFAULT_SETTINGS, ...values, apiKey: '' };
+        if (settings.systemPrompt === LEGACY_PROMPT) settings.systemPrompt = '';
         const scope = aiScope(settings);
         try {
           settings.apiKey = await credential(scope);
@@ -45,55 +44,6 @@ export const createSettingsSlice = (
     } catch (e) {
       console.warn('Failed to load AI settings:', e);
     }
-
-    // 2. Load Sessions & Active Note Mapping
-    let loadedSessions: ChatSession[] = [];
-    let loadedActiveMap: Record<string, string> = {};
-    try {
-      const rawSessions = localStorage.getItem(STORAGE_KEY_SESSIONS);
-      if (rawSessions) {
-        loadedSessions = JSON.parse(rawSessions);
-      }
-      const rawActiveMap = localStorage.getItem(STORAGE_KEY_ACTIVE_NOTE_MAP);
-      if (rawActiveMap) {
-        loadedActiveMap = JSON.parse(rawActiveMap);
-      }
-    } catch (e) {
-      console.warn('Failed to load AI sessions:', e);
-    }
-
-    // Connect to current active note in noteStore
-    const currentNoteId = useNoteStore.getState().currentNoteId;
-    const noteKey = currentNoteId || 'global';
-    let initialSessionId = loadedActiveMap[noteKey];
-
-    // Find session or create initial one if none exists
-    const matchingSession = loadedSessions.find((s) => s.id === initialSessionId);
-    if (!matchingSession) {
-      const noteTitle = currentNoteId
-        ? useNoteStore.getState().notes.find((n) => n.id === currentNoteId)?.title || currentNoteId
-        : 'Genel Sohbet';
-      const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const newSession: ChatSession = {
-        id: newSessionId,
-        noteId: currentNoteId,
-        title: `${noteTitle} - Yeni Sohbet`,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        attachedNoteIds: [],
-        messages: [],
-      };
-      loadedSessions = [newSession, ...loadedSessions];
-      loadedActiveMap[noteKey] = newSessionId;
-      initialSessionId = newSessionId;
-      persistSessions(loadedSessions, loadedActiveMap);
-    }
-
-    set({
-      sessions: loadedSessions,
-      currentSessionId: initialSessionId,
-      activeSessionIdByNote: loadedActiveMap,
-    });
 
     // 3. Connect progress callbacks
     indexingCoordinator.setProgressCallback((status) => {
@@ -142,6 +92,7 @@ export const createSettingsSlice = (
     const scope = aiScope(updated);
     const changed = scope !== aiScope(get().settings);
     if (changed) updated.apiKey = '';
+    get().stopStreaming();
     set({ settings: updated });
     try {
       localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify({ ...updated, apiKey: undefined }));

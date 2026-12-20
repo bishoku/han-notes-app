@@ -437,7 +437,7 @@
   "aiAssistantTitle": "HAN Asistanı",
   "aiAssistantSubtitle": "Notlarınızla konuşun, sorular sorun ve ilişkili kararları anında bulun.",
   "aiEmptyTitle": "Notlarınızla Konuşun",
-  "aiEmptyDesc": "Not defterinizdeki tüm ilişkiler, kararlar ve görevler taranarak sorularınız yanıtlanır.",
+  "aiEmptyDesc": "Paylaşım kapsamını seçin. Yalnızca bu kapsamdaki içerikler seçtiğiniz sağlayıcıya gönderilir.",
   "aiQuickSummarize": "Bu açık notu özetle",
   "aiQuickSummarizePrompt": "\"{{title}}\" başlıklı şu anda ekranda açık olan notumu kısaca özetle ve temel çıkarımları maddeler halinde yaz.",
   "aiQuickTasks": "Açık görevlerimi ve yapılacakları göster",

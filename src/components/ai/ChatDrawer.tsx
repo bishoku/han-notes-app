@@ -1,3 +1,9 @@
+import { useNavigate } from 'react-router-dom';
+import { ChatScope } from './ChatScope';
+import { modeFor } from '@/services/ai/ragService';
+import type { Citation } from '@/services/ai/types';
+import { sourceVersion } from '@/services/ai/chunker';
+import { requestSearchLine } from '@/hooks/useEditorPosition';
 import { stageDraft, useEditorDraft } from '@/store/editorDraft';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,9 +36,10 @@ import { cn } from '@/lib/utils';
 import { MarkdownMessage } from './MarkdownMessage';
 
 export const ChatDrawer: React.FC = () => {
-  const { t } = useTranslation();
+  const { t,i18n } = useTranslation();
+  const en = i18n.language === "en";
   const {
-    settings,
+    settings, workspaceId, epoch,
     sessions,
     currentSessionId,
     isChatDrawerOpen,
@@ -49,7 +56,8 @@ export const ChatDrawer: React.FC = () => {
     detachNoteFromSession,
   } = useAiStore();
 
-  const { selectNote, notes, currentNoteContent, currentNoteId } = useNoteStore();
+  const navigate = useNavigate();
+  const { notes, currentNoteContent, currentNoteId } = useNoteStore();
   const { setViewMode } = useUiStore();
 
   const [input, setInput] = useState('');
@@ -70,8 +78,9 @@ export const ChatDrawer: React.FC = () => {
 
   // Get current active session
   const activeSession = useMemo(() => {
-    return sessions.find((s) => s.id === currentSessionId) || sessions[0];
-  }, [sessions, currentSessionId]);
+    return sessions.find((s) => s.id === currentSessionId && s.noteId===currentNoteId && s.workspaceId===workspaceId);
+  }, [sessions, currentSessionId,currentNoteId,workspaceId]);
+  const mode = modeFor(settings,activeSession?.mode);
 
   const currentMessages = useMemo(() => activeSession?.messages || [], [activeSession?.messages]);
 
@@ -143,7 +152,7 @@ export const ChatDrawer: React.FC = () => {
   if (!isChatDrawerOpen || !settings.enabled) return null;
 
   const handleSend = () => {
-    if (!input.trim() || isStreaming) return;
+    if (!activeSession || !input.trim() || isStreaming) return;
     sendMessage(input);
     setInput('');
   };
@@ -155,13 +164,23 @@ export const ChatDrawer: React.FC = () => {
     }
   };
 
-  const handleOpenCitation = async (noteId: string) => {
-    await selectNote(noteId);
+  const handleOpenCitation = (source: Citation) => {
+    const {noteId} = source;
+    if (!notes.some(n=>n.id===noteId) || epoch!==useAiStore.getState().epoch) return;
+    requestSearchLine({noteId,lineNumber:source.lineNumber,matchedKeywords:[],
+      snippet:source.snippet,matchType:'semantic'}, text=>{
+      if (epoch!==useAiStore.getState().epoch) return false;
+      if (source.sourceHash===sourceVersion(text)) return true;
+      window.alert(en?'This note has changed.':'Bu notun içeriği değişti.');
+      return false;
+    });
+    // Let NotesRouteWrapper select the note once, after the URL changes.
     setViewMode('notes');
+    navigate('/notes/'+encodeURIComponent(noteId));
   };
 
   const handleQuickPrompt = (promptText: string) => {
-    if (isStreaming) return;
+    if (!activeSession || isStreaming) return;
     sendMessage(promptText);
   };
 
@@ -378,7 +397,8 @@ export const ChatDrawer: React.FC = () => {
           </div>
         </div>
 
-        {/* 2. Context Badges Bar (Active Note + Attached User Notes + Add Note Button) */}
+        <ChatScope mode={mode} />
+        {mode!=='none' && (<>
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {/* Active Open Note Badge */}
           {currentNoteId ? (
@@ -468,7 +488,7 @@ export const ChatDrawer: React.FC = () => {
               </div>
             )}
           </div>
-        </div>
+        </div></>)}
       </div>
 
       {/* 3. Messages List / Body */}
@@ -587,21 +607,22 @@ export const ChatDrawer: React.FC = () => {
                 </div>
 
                 {/* Citations / Source Notes Badges */}
+                {msg.inputTokens && <div className="text-[10px] text-gray-500">≈ {msg.inputTokens} {en?'input tokens':'girdi tokenı'} · {msg.notice}</div>}
                 {msg.citations && msg.citations.length > 0 && (
                   <div className="flex flex-wrap gap-1 mt-1 max-w-[95%]">
                     <span className="text-[9px] font-bold uppercase tracking-wider text-gray-400 w-full flex items-center gap-1">
                       <Layers size={10} />
-                      {t('aiSourceNotes')}:
+                      {en?'Sent sources · ✓ cited':'Gönderilen kaynaklar · ✓ atıf yapıldı'}
                     </span>
                     {msg.citations.map((c, cIdx) => (
                       <button
                         key={cIdx}
-                        onClick={() => handleOpenCitation(c.noteId)}
+                        onClick={() => handleOpenCitation(c)}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-medium bg-purple-500/10 text-purple-600 dark:text-purple-400 hover:bg-purple-500/20 border border-purple-500/20 transition-colors cursor-pointer group"
                         title={c.snippet}
                       >
                         <FileText size={10} />
-                        <span className="font-semibold">[{cIdx + 1}]</span>
+                        <span className="font-semibold">[{cIdx + 1}] {msg.content.includes('['+(cIdx+1)+']')?'✓':''}</span>
                         <span className="truncate max-w-[120px]">{c.title}</span>
                       </button>
                     ))}
@@ -618,6 +639,7 @@ export const ChatDrawer: React.FC = () => {
       <div className="p-3 border-t border-gray-100 dark:border-zinc-800/80 bg-gray-50/50 dark:bg-zinc-900/50 pb-safe">
         <div className="flex items-end gap-2 bg-white dark:bg-zinc-800 p-2.5 rounded-2xl border border-gray-200/80 dark:border-zinc-700/80 focus-within:ring-2 focus-within:ring-mac-accent/40 focus-within:border-mac-accent transition-all shadow-xs">
           <textarea
+            disabled={!activeSession}
             ref={textareaRef}
             rows={1}
             value={input}
@@ -638,7 +660,7 @@ export const ChatDrawer: React.FC = () => {
           ) : (
             <button
               onClick={handleSend}
-              disabled={!input.trim()}
+              disabled={!activeSession || !input.trim()}
               className="p-1.5 rounded-xl bg-mac-accent hover:opacity-90 active:scale-95 text-white shrink-0 disabled:opacity-40 disabled:pointer-events-none transition-all shadow-xs cursor-pointer"
               title={t('send')}
             >

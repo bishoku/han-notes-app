@@ -97,6 +97,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       useGitStore.getState().bindWorkspace(target.id);
       syncStorageAdapter.resetCache();
       await vectorStore.setWorkspace(target.id);
+      void useAiStore.getState().bindChats(target.id);
       useAiStore.getState().refreshStats().catch(() => {});
       return 'ready';
     } finally {
@@ -110,6 +111,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     if (
       workspaceId === get().activeWorkspaceId &&
+      useAiStore.getState().workspaceId === workspaceId &&
       !get().isSwitching &&
       isWorkspaceStorageReady(target)
     ) {
@@ -117,6 +119,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
 
+    if (get().isSwitching) throw new Error('Workspace switch in progress');
+    const previous = useAiStore.getState().workspaceId;
+    const oldWorkspace = get().workspaces.find(w=>w.id===previous);
+    useAiStore.getState().suspendChats();
     set({ isSwitching: true });
 
     try {
@@ -183,9 +189,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         isWorkspaceModalOpen: false,
       });
 
+      await useAiStore.getState().bindChats(workspaceId);
       // 9. Refresh Vector Store Stats for the newly active workspace
       await useAiStore.getState().refreshStats();
     } catch (err) {
+      if (oldWorkspace && isWorkspaceStorageReady(oldWorkspace) &&
+          oldWorkspace.id === vectorStore.getActiveWorkspaceId()) {
+        await useAiStore.getState().bindChats(oldWorkspace.id);
+      } else {
+        useAiStore.setState({chatError:true});
+      }
       console.error('[WorkspaceStore] Switch workspace error:', err);
       set({ isSwitching: false });
       throw err;
@@ -266,6 +279,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (wasActive) {
       await requireSavedDraft();
       await useGitStore.getState().checkpoint();
+      useAiStore.getState().suspendChats();
       useGitStore.getState().bindWorkspace('');
       hybridSearchService.reset();
       indexingCoordinator.cancelPendingUpdates();
