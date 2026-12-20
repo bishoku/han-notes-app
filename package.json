@@ -25,6 +25,7 @@
     "test:watch": "vitest",
     "preview": "vite preview",
     "tauri": "tauri",
+    "test:home": "node scripts/test-home.mjs && node scripts/test-home-resume.mjs && node scripts/test-home-review.mjs",
     "test:layout": "node scripts/test-layout.mjs",
     "test:dialogs": "node scripts/test-dialogs.mjs"
   },

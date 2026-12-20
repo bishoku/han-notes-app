@@ -21,6 +21,8 @@ Open `docs/en` for English alone or `docs` for both languages. Interface languag
 
 ## Getting started
 
+- [[27 Home and Weekly Review]]
+
 - [[01 What Is HAN]]
 - [[02 Workspaces and Storage]]
 - [[03 Notes and Folders]]

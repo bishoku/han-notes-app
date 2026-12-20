@@ -1,3 +1,4 @@
+import {setupHome} from './home-fixture.mjs';
 // Run against a production build, or --live. Temporary Chrome data only.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
@@ -56,6 +57,7 @@ const discard = async()=>{
 const alert = page.locator('[role=alert]').first();
 try{
   await page.goto(url);
+  await setupHome(page);
   const main = page.locator('#root .cm-content').first();
   const code = page.locator('[role=dialog] .cm-content').first();
   await main.click();

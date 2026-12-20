@@ -21,6 +21,8 @@ Türkçe notlar için `docs/tr`, iki dilli kullanım için `docs` klasörünü a
 
 ## Başlangıç
 
+- [[27 Başlangıç ve Haftalık Gözden Geçirme]]
+
 - [[01 HAN Nedir]]
 - [[02 Çalışma Alanları ve Depolama]]
 - [[03 Dosyalar ve Klasörler]]

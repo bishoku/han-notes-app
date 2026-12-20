@@ -1,3 +1,4 @@
+import {setupHome} from './home-fixture.mjs';
 // Run after a production build with npm run test:layout (Chrome required).
 // Only synthetic notes and a fake chat service in a temporary browser context.
 import assert from 'node:assert/strict';
@@ -46,6 +47,7 @@ try {
     provider: 'custom', model: 'demo', enabled: true, baseUrl: location.origin + '/mock',
   })));
   await page.goto(url);
+  await setupHome(page);
   const editor = page.locator('.cm-content').first();
   await editor.waitFor();
   await editor.click();
