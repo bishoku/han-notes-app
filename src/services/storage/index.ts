@@ -132,7 +132,8 @@ export function isWorkspaceStorageReady(workspace: { id: string; storageType: st
  */
 export async function bindWorkspaceStorage(
   workspace: { id: string; name: string; storageType: string },
-  handle?: FileSystemDirectoryHandle | null
+  handle?: FileSystemDirectoryHandle | null,
+  access: 'restore' | 'interactive' = 'interactive',
 ): Promise<IStorageService> {
   if (workspace.storageType === 'browser') {
     const bs = getOrCreateBrowserStorage();
@@ -143,6 +144,8 @@ export async function bindWorkspaceStorage(
 
     const perm = await (dirHandle as any).queryPermission({ mode: 'readwrite' });
     if (perm !== 'granted') {
+      // A standalone PWA may never complete a permission prompt without a user gesture.
+      if (access === 'restore') throw new DOMException('Folder access required', 'NotAllowedError');
       const req = await (dirHandle as any).requestPermission({ mode: 'readwrite' });
       if (req !== 'granted') {
         throw new Error(`Permission denied for workspace "${workspace.name}".`);

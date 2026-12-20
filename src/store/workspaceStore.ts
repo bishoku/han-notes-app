@@ -56,7 +56,7 @@ interface WorkspaceState {
   isWorkspaceModalOpen: boolean;
 
   // Actions
-  initWorkspaces: () => Promise<void>;
+  initWorkspaces: () => Promise<'ready' | 'select'>;
   switchWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspace: (options: WorkspaceCreationOptions, handle?: FileSystemDirectoryHandle) => Promise<Workspace>;
   createBrowserWorkspace: () => Promise<Workspace | null>;
@@ -81,41 +81,25 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         ? 'tauri'
         : 'indexeddb';
 
-      // 1. Run bootstrap migration if this is first launch or legacy installation
-      await workspaceManager.migrateExistingDataIfNeeded(defaultStorageType);
-
-      // 2. Load all workspaces
-      const list = await workspaceManager.listWorkspaces();
-
-      // 3. Determine which workspace to activate
+      const list = await workspaceManager.migrateExistingDataIfNeeded(defaultStorageType);
       const lastActiveId = workspaceManager.getActiveWorkspaceId();
-      let targetId = lastActiveId && list.some((w) => w.id === lastActiveId)
-        ? lastActiveId
-        : list[0]?.id || 'default';
+      const target = list.find((w) => w.id === lastActiveId) ?? list[0];
+      if (!target) throw new Error('Workspace registry unavailable');
+      set({ workspaces: list, activeWorkspaceId: target.id });
 
-      const target = list.find((w) => w.id === targetId) || list[0];
-
-      if (target) {
-        try {
-          await bindWorkspaceStorage(target);
-          useGitStore.getState().bindWorkspace(target.id);
-          syncStorageAdapter.resetCache();
-        } catch (err) {
-          console.warn('[WorkspaceStore] bindWorkspaceStorage on init warning:', err);
-        }
-
-        // Initialize vector store for target workspace
-        await vectorStore.setWorkspace(target.id);
-        useAiStore.getState().refreshStats().catch(() => {});
+      try {
+        await bindWorkspaceStorage(target, undefined, 'restore');
+      } catch (error) {
+        if (target.storageType === 'browser') return 'select';
+        throw error;
       }
 
-      set({
-        workspaces: list,
-        activeWorkspaceId: target ? target.id : null,
-        isLoading: false,
-      });
-    } catch (err) {
-      console.error('[WorkspaceStore] Failed to initialize workspaces:', err);
+      useGitStore.getState().bindWorkspace(target.id);
+      syncStorageAdapter.resetCache();
+      await vectorStore.setWorkspace(target.id);
+      useAiStore.getState().refreshStats().catch(() => {});
+      return 'ready';
+    } finally {
       set({ isLoading: false });
     }
   },

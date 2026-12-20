@@ -33,7 +33,11 @@ function openWorkspaceMetaDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_HANDLES);
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -44,7 +48,7 @@ export class WorkspaceManager {
   /**
    * Retrieves all registered workspaces sorted by last access (updatedAt desc).
    */
-  async listWorkspaces(): Promise<Workspace[]> {
+  async listWorkspaces(strict = false): Promise<Workspace[]> {
     try {
       const db = await openWorkspaceMetaDb();
       const tx = db.transaction(STORE_WORKSPACES, 'readonly');
@@ -62,6 +66,7 @@ export class WorkspaceManager {
       return items;
     } catch (err) {
       console.warn('[WorkspaceManager] Failed to list workspaces:', err);
+      if (strict) throw err;
       return this.cachedWorkspaces || [];
     }
   }
@@ -185,22 +190,9 @@ export class WorkspaceManager {
    * creates a default workspace pointing to it.
    */
   async migrateExistingDataIfNeeded(defaultStorageType: WorkspaceStorageType): Promise<Workspace[]> {
-    const existing = await this.listWorkspaces();
-    if (existing.length > 0) {
-      // Self-heal: if a previous version created the 'default' workspace with storageType='browser'
-      // without any FileSystemDirectoryHandle saved, convert it to 'indexeddb' so it works out of the box.
-      const defaultWs = existing.find((w) => w.id === 'default' && w.storageType === 'browser');
-      if (defaultWs) {
-        const handle = await this.getDirectoryHandle('default');
-        if (!handle) {
-          defaultWs.storageType = 'indexeddb';
-          defaultWs.icon = 'Book';
-          await this.saveWorkspace(defaultWs);
-          return await this.listWorkspaces();
-        }
-      }
-      return existing;
-    }
+    // A failed read is not an empty registry. Never bootstrap over an unreadable workspace.
+    const existing = await this.listWorkspaces(true);
+    if (existing.length > 0) return existing;
 
     console.log('[WorkspaceManager] No workspaces found. Running initial bootstrap migration...');
 

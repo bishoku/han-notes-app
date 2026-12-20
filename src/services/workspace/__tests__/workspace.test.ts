@@ -108,3 +108,43 @@ describe('Workspace Manager & Storage Isolation', () => {
     assert.strictEqual(getActiveStorageProvider(), boundStorage);
   });
 });
+
+describe('PWA workspace startup', () => {
+  it('does not request folder access during automatic restore', async () => {
+    let prompts = 0;
+    const handle = {
+      queryPermission: async () => 'prompt',
+      requestPermission: async () => { prompts++; return 'denied'; },
+    } as unknown as FileSystemDirectoryHandle;
+    const ws = { id: 'locked', name: 'Locked', storageType: 'browser' };
+    const before = getActiveStorageProvider();
+    await assert.rejects(bindWorkspaceStorage(ws, handle, 'restore'), { name: 'NotAllowedError' });
+    assert.equal(prompts, 0);
+    await assert.rejects(bindWorkspaceStorage(ws, handle), /Permission denied/);
+    assert.equal(prompts, 1);
+    assert.equal(getActiveStorageProvider(), before);
+  });
+
+  it('does not replace an existing folder workspace when access is unavailable', async () => {
+    const manager = new WorkspaceManager();
+    const ws: Workspace = {
+      id: 'default', name: 'Original', storageType: 'browser', color: '#222',
+      icon: 'Folder', createdAt: 100, updatedAt: 200,
+    };
+    manager.listWorkspaces = async () => [ws];
+    manager.getDirectoryHandle = async () => null;
+    manager.saveWorkspace = async () => assert.fail('Unexpected workspace migration');
+    const list = await manager.migrateExistingDataIfNeeded('indexeddb');
+    assert.equal(list[0].storageType, 'browser');
+  });
+
+  it('does not initialize a new workspace when the registry cannot be read', async () => {
+    const manager = new WorkspaceManager();
+    manager.listWorkspaces = async (strict) => {
+      if (strict) throw new Error('Registry offline');
+      return [];
+    };
+    manager.saveWorkspace = async () => assert.fail('Unexpected registry write');
+    await assert.rejects(manager.migrateExistingDataIfNeeded('indexeddb'), /Registry offline/);
+  });
+});

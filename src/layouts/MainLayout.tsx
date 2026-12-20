@@ -8,9 +8,7 @@ import { AppStatusBar } from '@/components/statusbar/AppStatusBar';
 import { useUiStore } from '@/store/uiStore';
 import { useNoteStore } from '@/store/noteStore';
 import { useAiStore } from '@/store/aiStore';
-import { isFileSystemAccessSupported } from '@/services/storage';
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { workspaceManager } from '@/services/workspace';
 import { WorkspaceHubScreen } from '@/components/workspace/WorkspaceHubScreen';
 import { useGitStore } from '@/store/gitStore';
 import { useSyncStore } from '@/store/syncStore';
@@ -45,13 +43,6 @@ const MoveItemModal = React.lazy(() =>
   import('@/components/workspace/MoveItemModal').then((m) => ({ default: m.MoveItemModal }))
 );
 
-/**
- * Detect if we're running inside a Tauri desktop app.
- */
-function isTauri(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-}
-
 export const MainLayout: React.FC = () => {
   useDraftLifecycle();
   const { t } = useTranslation();
@@ -66,8 +57,7 @@ export const MainLayout: React.FC = () => {
   const setSearchModalOpen = useUiStore(s => s.setSearchModalOpen);
   const loadVault = useNoteStore(s => s.loadVault);
   const { initAiStore } = useAiStore();
-  const [storageReady, setStorageReady] = useState(false);
-  const [needsDirectoryPick, setNeedsDirectoryPick] = useState(false);
+  const [startup, setStartup] = useState<'loading' | 'slow' | 'failed' | 'select' | 'ready'>('loading');
   const [clipperModalOpen, setClipperModalOpen] = useState(false);
 
   // ── Clipper Cross-Tab Synchronization ──
@@ -129,6 +119,7 @@ export const MainLayout: React.FC = () => {
   // ── Global Keyboard Shortcuts (Cmd+K, Cmd+S, Cmd+N, Cmd+\, Cmd+,, Cmd+Shift+E) ──
   useEffect(() => {
     const handleGlobalKeyDown = async (e: KeyboardEvent) => {
+      if (startup !== 'ready') return;
       const isMod = e.metaKey || e.ctrlKey;
       if (!isMod) return;
 
@@ -209,7 +200,7 @@ export const MainLayout: React.FC = () => {
     };
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [setSearchModalOpen, navigate, t]);
+  }, [setSearchModalOpen, navigate, t, startup]);
 
   // ── Theme & Preferences Init ──
   useEffect(() => {
@@ -223,69 +214,48 @@ export const MainLayout: React.FC = () => {
 
   // ── Storage & Workspace Init ──
   useEffect(() => {
-    const init = async () => {
-      try {
-        await useWorkspaceStore.getState().initWorkspaces();
-        const activeWs = useWorkspaceStore.getState().getActiveWorkspace();
-
-        if (isTauri()) {
-          setStorageReady(true);
-          await loadVault();
-        } else if (activeWs && activeWs.storageType === 'indexeddb') {
-          // Scoped IndexedDB workspace on any platform (desktop or mobile)
-          setStorageReady(true);
-          await loadVault();
-        } else if (!isFileSystemAccessSupported()) {
-          // Mobile / Safari / PWA (Scoped IndexedDB)
-          setStorageReady(true);
-          await loadVault();
-        } else {
-          // Browser FSA: Check if active workspace has readwrite permission
-          if (activeWs && activeWs.storageType === 'browser') {
-            const handle = await workspaceManager.getDirectoryHandle(activeWs.id);
-            if (handle) {
-              try {
-                const perm = await (handle as any).queryPermission({ mode: 'readwrite' });
-                if (perm === 'granted') {
-                  setStorageReady(true);
-                  await loadVault();
-                  return;
-                }
-              } catch (err) {
-                console.warn('[MainLayout] Permission query check:', err);
-              }
-            }
-          }
-          // Show Workspace Hub screen to grant permission or pick workspace
-          setNeedsDirectoryPick(true);
-        }
-      } catch (err: any) {
-        console.error('[MainLayout] Workspace init failed:', err);
-      }
+    let active = true;
+    // Keep the original request alive. A slow result can still recover without a reload.
+    const timeout = window.setTimeout(() => setStartup('slow'), 10000);
+    useWorkspaceStore.getState().initWorkspaces().then((state) => {
+      if (!active) return;
+      window.clearTimeout(timeout);
+      setStartup(state);
+      if (state === 'ready') void loadVault();
+    }, () => {
+      if (!active) return;
+      window.clearTimeout(timeout);
+      setStartup('failed');
+    });
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
     };
-    init();
   }, [loadVault]);
 
-  // ── Directory / Workspace Picker Hub Screen (Browser only, first visit or permission needed) ──
-  if (needsDirectoryPick) {
-    return (
-      <WorkspaceHubScreen
-        onWorkspaceSelected={async () => {
-          setNeedsDirectoryPick(false);
-          setStorageReady(true);
-          await loadVault();
-        }}
-      />
-    );
+  if (startup === 'select') {
+    // switchWorkspace binds the selected provider and loads its vault.
+    return <WorkspaceHubScreen onWorkspaceSelected={() => setStartup('ready')} />;
   }
 
-  // ── Loading ──
-  if (!storageReady) {
+  if (startup !== 'ready') {
+    const waiting = startup === 'loading';
     return (
-      <div className="flex h-[100dvh] w-full items-center justify-center bg-mac-mainLight dark:bg-mac-mainDark">
-        <div className="text-center">
-          <div className="text-4xl mb-3 animate-pulse">📝</div>
-          <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">{t('initializing')}</p>
+      <div className="flex h-[100dvh] items-center justify-center bg-mac-mainLight dark:bg-mac-mainDark">
+        <div role="status" className="max-w-md p-6 text-center text-gray-700 dark:text-gray-200">
+          <div className={waiting ? 'text-4xl mb-3 animate-pulse' : 'text-4xl mb-3'}>📝</div>
+          <p className="text-sm font-medium">
+            {t(waiting ? 'initializing' : startup === 'slow' ? 'startupSlow' : 'startupFailed')}
+          </p>
+          {!waiting && (
+            <>
+              <p className="my-4 text-sm">{t('startupRecovery')}</p>
+              <button type="button" className="rounded-lg bg-purple-600 px-4 py-2 text-sm text-white"
+                onClick={() => window.location.reload()}>
+                {t('startupRetry')}
+              </button>
+            </>
+          )}
         </div>
       </div>
     );
