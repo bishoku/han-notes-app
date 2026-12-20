@@ -4,7 +4,7 @@ import { modeFor } from '@/services/ai/ragService';
 import type { Citation } from '@/services/ai/types';
 import { sourceVersion } from '@/services/ai/chunker';
 import { requestSearchLine } from '@/hooks/useEditorPosition';
-import { stageDraft, useEditorDraft } from '@/store/editorDraft';
+import { ResponseActions } from './ResponseActions';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAiStore } from '@/store/aiStore';
@@ -30,7 +30,6 @@ import {
   MessageSquare,
   Edit2,
   Check,
-  Copy,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { MarkdownMessage } from './MarkdownMessage';
@@ -575,34 +574,8 @@ export const ChatDrawer: React.FC = () => {
                   ) : null}
 
                   {/* Message Actions for AI responses */}
-                  {!isUser && !isStreaming && msg.content && (
-                    <div className="flex items-center gap-1.5 mt-2 pt-1.5 border-t border-gray-200/50 dark:border-zinc-700/50">
-                      {currentNoteId && (
-                        <button
-                          onClick={async () => {
-                            const note = useNoteStore.getState();
-                            if (note.currentNoteId !== currentNoteId) return;
-                            const text = useEditorDraft.getState().pending?.text ?? note.currentNoteContent;
-                            stageDraft(currentNoteId, (text ? text + '\n\n' : '') + msg.content, note.updateNote);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-medium bg-black/5 dark:bg-white/5 hover:bg-mac-accent hover:text-white text-gray-600 dark:text-gray-300 transition-colors cursor-pointer"
-                          title={t('aiInsertIntoNote', 'Nota Ekle')}
-                        >
-                          <Plus size={11} />
-                          <span>{t('aiInsertIntoNote', 'Nota Ekle')}</span>
-                        </button>
-                      )}
-                      <button
-                        onClick={() => {
-                          navigator.clipboard.writeText(msg.content);
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-medium bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 transition-colors cursor-pointer"
-                        title={t('copy', 'Kopyala')}
-                      >
-                        <Copy size={11} />
-                        <span>{t('copy', 'Kopyala')}</span>
-                      </button>
-                    </div>
+                  {!isUser && !msg.error && !(isStreaming && isLast) && msg.content && (
+                    <ResponseActions noteId={currentNoteId} content={msg.content} />
                   )}
                 </div>
 

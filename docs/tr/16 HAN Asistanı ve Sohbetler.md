@@ -11,7 +11,9 @@ tags: [han, tr, assistant]
 
 **Açık not ve ekler** seçin. **Bağlama Not Ekle** ile başka bir not seçin. “İki notta çelişen tarihleri kaynak numaralarıyla göster” diye sorun. Açık notun son taslağı kullanılabilir. Büyük metinlerde ilgili parçalar veya başlık örnekleri seçilir. Kısaltma uyarısı varsa yanıt tüm belgeyi kapsamıyor olabilir.
 
-Yanıtı kopyalayabilir veya **Nota Ekle** ile açık notun sonuna koyabilirsiniz. Kaydetmeden önce üretilen bilgileri kontrol edin. Doğrudan satırda yazmak için blok menüsünden **AI Asistan ile Yaz** seçin. İmlecin iki yanından en fazla 1.500'er karakter bağlam alınır. Önizlemeyi okuyup ekleyin veya yeniden deneyin.
+Yanıtı kontrol edip **Nota Ekle** ile açık notun sonuna ekleyin. Kayıt tamamlanınca **Nota eklendi** görünür. Aynı yanıt hâlâ notun sonundaysa tekrar eklenmez. Kayıt başarısız olursa editördeki uyarıyı kontrol edin. **Kopyala** düğmesi pano işlemi başarılı olduğunda **Kopyalandı** gösterir.
+
+Doğrudan satırda yazmak için blok menüsünden **AI Asistan ile Yaz** seçin. İmlecin iki yanından en fazla 1.500'er karakter bağlam alınır. Önizlemeyi okuyup ekleyin veya yeniden deneyin.
 
 ## Eski sohbetlerim nerede?
 

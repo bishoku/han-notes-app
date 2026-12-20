@@ -11,7 +11,9 @@ Open the AI integration settings and enable **Chat assistant**. Enter the provid
 
 Choose **Open note and attachments** and attach another note. Ask “List conflicting dates in these two notes and cite each source.” The current draft can be used. Long documents may be represented by relevant passages or sampled sections. A shortening notice means the answer may not cover the whole document.
 
-Copy the answer or append it to the open note with the insert action. Check generated claims before keeping them. To write in place, open the inline AI writer from the block menu. It uses up to 1,500 characters on either side of the cursor. Review the preview and insert or retry.
+Review the answer and choose **Add to note** to append it. **Added to note** confirms the save. If the same answer is still at the end of the note, clicking again skips the duplicate. If saving fails, check the editor warning. **Copy** changes to **Copied** once the clipboard accepts the text.
+
+To write in place, open the inline AI writer from the block menu. It uses up to 1,500 characters on either side of the cursor. Review the preview and insert or retry.
 
 ## Where did my old chats go?
 
