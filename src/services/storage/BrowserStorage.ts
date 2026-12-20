@@ -1,3 +1,4 @@
+import { WorkspaceIndexService, backlinks } from '../workspace/WorkspaceIndexService';
 /**
  * BrowserStorage — Web / PWA storage provider powered by Rust WASM (han-core).
  * 
@@ -19,7 +20,8 @@ import type {
   DecisionRegistry,
 } from './types';
 import { toNoteFilePath } from '@/utils/pathUtils';
-import { updateFrontmatterFields, splitFrontmatter } from '@/utils/frontmatter';
+import { NoteConflict, stampNote } from './checkedWrite';
+import { updateFrontmatterFields } from '@/utils/frontmatter';
 import initWasm from '@/wasm/han-core/han_core';
 import wasmUrl from '@/wasm/han-core/han_core_bg.wasm?url';
 
@@ -84,6 +86,7 @@ export class BrowserStorage implements IStorageService {
       try {
         const perm = await (saved as any).queryPermission({ mode: 'readwrite' });
         if (perm === 'granted') {
+          this.index = undefined;
           this.dirHandle = saved;
           return;
         }
@@ -101,6 +104,7 @@ export class BrowserStorage implements IStorageService {
     try {
       const perm = await (saved as any).requestPermission({ mode: 'readwrite' });
       if (perm === 'granted') {
+        this.index = undefined;
         this.dirHandle = saved;
         return true;
       }
@@ -112,6 +116,7 @@ export class BrowserStorage implements IStorageService {
   }
 
   async clearSavedHandle(): Promise<void> {
+    this.index = undefined;
     this.dirHandle = null;
     await clearHandle();
   }
@@ -120,6 +125,7 @@ export class BrowserStorage implements IStorageService {
     await ensureWasmLoaded();
     const handle = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
     if (handle) {
+      this.index = undefined;
       this.dirHandle = handle;
       await saveHandle(handle);
       clearFileTextCache();
@@ -127,6 +133,12 @@ export class BrowserStorage implements IStorageService {
       invalidateNoteMetaCache();
     }
     return handle;
+  }
+
+  private index?: WorkspaceIndexService;
+  private indexed(reuse = false) {
+    this.index ??= new WorkspaceIndexService('dir:' + this.activeWorkspaceId, this.getDir());
+    return this.index.load(reuse);
   }
 
   private activeWorkspaceId: string = 'default';
@@ -137,6 +149,7 @@ export class BrowserStorage implements IStorageService {
   async setWorkspace(workspaceId: string, handle: FileSystemDirectoryHandle): Promise<void> {
     await ensureWasmLoaded();
     this.activeWorkspaceId = workspaceId;
+    this.index = undefined;
     this.dirHandle = handle;
     clearFileTextCache();
     clearImageCache();
@@ -162,11 +175,12 @@ export class BrowserStorage implements IStorageService {
 
   async getVaultFiles(): Promise<NoteInfo[]> {
     await ensureWasmLoaded();
+    try { return await this.indexed(); } catch { /* fall back to source */ }
     return getVaultFilesBatched(this.getDir());
   }
 
-  async getVaultTree(): Promise<FileNode[]> {
-    return buildFileTree(this.getDir());
+  async getVaultTree(loaded?: NoteInfo[]): Promise<FileNode[]> {
+    return this.index?.treeFor(loaded) ?? buildFileTree(this.getDir());
   }
 
   async getVaultPath(): Promise<string> {
@@ -177,6 +191,7 @@ export class BrowserStorage implements IStorageService {
     await this.pickDirectory();
     clearFileTextCache();
     clearImageCache();
+    this.index?.invalidate();
     invalidateNoteMetaCache();
     return this.dirHandle?.name ? `/${this.dirHandle.name}` : null;
   }
@@ -198,32 +213,39 @@ export class BrowserStorage implements IStorageService {
 
   // ── Note CRUD ──
 
+  async readFresh(id: string) {
+    const handle = await getOrCreateFile(this.getDir(), toNoteFilePath(id), false);
+    if (!handle) throw new NoteConflict();
+    return (await handle.getFile()).text();
+  }
+
   async readNote(id: string): Promise<string> {
     const path = toNoteFilePath(id);
     return readFileText(this.getDir(), path);
   }
 
   async writeNote(id: string, content: string): Promise<void> {
-    let finalContent = content;
+    await this.writeChecked(id, content);
+  }
 
-    if (content.trimStart().startsWith('---')) {
-      try {
-        const now = new Date().toISOString();
-        const updates: Record<string, string> = { updated_at: now };
-        // Only set created_at if not already present in frontmatter
-        const [yaml] = splitFrontmatter(content);
-        if (!yaml.includes('created_at:')) {
-          updates.created_at = now;
-        }
-        finalContent = updateFrontmatterFields(content, updates);
-      } catch (err) {
-        console.warn('[BrowserStorage] Failed to auto-update frontmatter timestamps:', err);
-      }
-    }
-
+  async writeChecked(id: string, content: string, expected?: string): Promise<string> {
+    const dir = this.getDir();
     const path = toNoteFilePath(id);
-    await writeFileText(this.getDir(), path, finalContent);
-    invalidateNoteMetaCache(path);
+    const write = async () => {
+      if (expected !== undefined) {
+        const handle = await getOrCreateFile(dir, path);
+        if (!handle || await (await handle.getFile()).text() !== expected) {
+          clearFileTextCache(path);
+          throw new NoteConflict();
+        }
+      }
+      const finalContent = stampNote(content);
+      await writeFileText(dir, path, finalContent);
+      this.index?.invalidate(path);
+      invalidateNoteMetaCache(path);
+      return finalContent;
+    };
+    return navigator.locks ? navigator.locks.request('han:write:' + path, write) : write();
   }
 
   async createNoteInFolder(parentPath: string, title: string): Promise<void> {
@@ -233,6 +255,7 @@ export class BrowserStorage implements IStorageService {
     const now = new Date().toISOString();
     const frontmatter = `---\ncreated_at: ${now}\nupdated_at: ${now}\ntags: []\n---\n\n`;
     await writeFileText(this.getDir(), path, `${frontmatter}# ${noteTitle}\n`);
+    this.index?.invalidate();
     invalidateNoteMetaCache(path);
   }
 
@@ -281,12 +304,14 @@ export class BrowserStorage implements IStorageService {
       await deleteFileByPath(dir, srcRelPath);
     }
 
+    this.index?.invalidate();
     invalidateNoteMetaCache(srcRelPath);
     invalidateNoteMetaCache(destPath);
   }
 
   async deleteNode(relativePath: string): Promise<void> {
     await deleteFileByPath(this.getDir(), relativePath);
+    this.index?.invalidate();
     invalidateNoteMetaCache(relativePath);
   }
 
@@ -305,6 +330,7 @@ export class BrowserStorage implements IStorageService {
 
       await writeFileText(dir, newPath, content);
       await deleteFileByPath(dir, relativePath);
+      this.index?.invalidate();
       invalidateNoteMetaCache(relativePath);
       invalidateNoteMetaCache(newPath);
     } else {
@@ -327,6 +353,7 @@ export class BrowserStorage implements IStorageService {
 
       await copyDirRecursive(currentSrc, currentDest);
       await deleteFileByPath(dir, relativePath);
+      this.index?.invalidate();
       invalidateNoteMetaCache();
     }
   }
@@ -334,13 +361,14 @@ export class BrowserStorage implements IStorageService {
   async updateNoteTags(id: string, tags: string[]): Promise<void> {
     const content = await this.readNote(id);
     const newContent = updateFrontmatterFields(content, { tags });
-    await this.writeNote(id, newContent);
+    await this.writeChecked(id, newContent, content);
   }
 
   // ── Tasks ──
 
   async getGlobalTasks(): Promise<TaskInfo[]> {
     await ensureWasmLoaded();
+    try { return (await this.indexed(true)).flatMap(n => n.tasks ?? []); } catch { /* fall back to source */ }
     return getGlobalTasksBatched(this.getDir());
   }
 
@@ -369,7 +397,7 @@ export class BrowserStorage implements IStorageService {
       lines[lineNumber] = completed
         ? lines[lineNumber].replace('[ ]', '[x]')
         : lines[lineNumber].replace('[x]', '[ ]').replace('[X]', '[ ]');
-      await this.writeNote(noteId, lines.join('\n'));
+      await this.writeChecked(noteId, lines.join('\n'), content);
     }
   }
 
@@ -411,7 +439,7 @@ export class BrowserStorage implements IStorageService {
         ? `${indent}- [${checkChar}] ${content} <!-- task:${JSON.stringify(meta)} -->`
         : `${indent}- [${checkChar}] ${content}`;
 
-      await this.writeNote(noteId, lines.join('\n'));
+      await this.writeChecked(noteId, lines.join('\n'), fileContent);
     }
   }
 
@@ -419,6 +447,7 @@ export class BrowserStorage implements IStorageService {
 
   async getGlobalDecisions(): Promise<DecisionInfo[]> {
     await ensureWasmLoaded();
+    try { return (await this.indexed(true)).flatMap(n => n.decisions ?? []); } catch { /* fall back to source */ }
     return getGlobalDecisionsBatched(this.getDir());
   }
 
@@ -464,7 +493,7 @@ export class BrowserStorage implements IStorageService {
       if (relatedNotes && relatedNotes.length > 0) meta.related_notes = relatedNotes;
       const jsonMeta = JSON.stringify(meta);
       lines[lineNumber] = `${indent}- [D] ${content} <!-- decision:${jsonMeta} -->`;
-      await this.writeNote(noteId, lines.join('\n'));
+      await this.writeChecked(noteId, lines.join('\n'), fileContent);
     }
   }
 
@@ -472,6 +501,7 @@ export class BrowserStorage implements IStorageService {
 
   async getBacklinks(targetNoteId: string): Promise<BacklinkInfo[]> {
     await ensureWasmLoaded();
+    try { return backlinks(await this.indexed(true), targetNoteId); } catch { /* fall back to source */ }
     return getBacklinksBatched(this.getDir(), targetNoteId);
   }
 

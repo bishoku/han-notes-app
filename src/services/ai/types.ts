@@ -13,6 +13,9 @@ export interface AiSettings {
   temperature: number;
   maxTokens: number;
   systemPrompt: string;
+  indexingMode: import('./indexingPolicy').IndexingMode;
+  semanticEnabled: boolean;
+  includeRelatedNotes: boolean;
   embeddingModel: string;
 }
 
@@ -23,6 +26,9 @@ export interface VectorChunk {
   heading: string;
   content: string;
   hash: string;
+  modelKey?: string;
+  lineNumber?: number;
+  sourceHash?: string;
   vector?: number[];
 }
 

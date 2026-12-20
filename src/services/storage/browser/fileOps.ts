@@ -98,7 +98,8 @@ export async function writeFileText(
 
 export async function buildFileTree(
   dir: FileSystemDirectoryHandle,
-  prefix = ''
+  prefix = '',
+  files?: Map<string, FileSystemFileHandle>
 ): Promise<FileNode[]> {
   const nodes: FileNode[] = [];
 
@@ -107,7 +108,7 @@ export async function buildFileTree(
 
     const entryPath = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.kind === 'directory') {
-      const children = await buildFileTree(entry as FileSystemDirectoryHandle, entryPath);
+      const children = await buildFileTree(entry as FileSystemDirectoryHandle, entryPath, files);
       nodes.push({
         name: entry.name,
         relative_path: entryPath,
@@ -115,6 +116,7 @@ export async function buildFileTree(
         children,
       });
     } else if (entry.kind === 'file' && entry.name.endsWith('.md')) {
+      files?.set(entryPath, entry as FileSystemFileHandle);
       const displayName = entry.name.replace(/\.md$/, '');
       nodes.push({
         name: displayName,

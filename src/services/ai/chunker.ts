@@ -15,85 +15,59 @@ export function fastHash(str: string): string {
   return (hash >>> 0).toString(36);
 }
 
-/**
- * Strips YAML frontmatter from markdown.
- */
-function stripFrontmatter(content: string): string {
-  if (content.startsWith('---')) {
-    const end = content.indexOf('---', 3);
-    if (end !== -1) {
-      return content.slice(end + 3).trim();
-    }
-  }
-  return content;
+// Storage can stamp YAML timestamps after a save. Only the body is embedded.
+export function sourceVersion(raw: string) {
+  const normalized = raw.replace(/\r\n?/g, '\n');
+  const end = normalized.startsWith('---\n') ? normalized.indexOf('\n---\n', 3) : -1;
+  return fastHash(end < 0 ? normalized : normalized.slice(end + 5));
 }
 
-/**
- * Splits a markdown note into logical semantic chunks based on headings and block boundaries.
- * Max chunk target: ~300-500 words / 1500 characters.
- */
-export function chunkMarkdownNote(
-  noteId: string,
-  noteTitle: string,
-  rawContent: string
-): VectorChunk[] {
-  const content = stripFrontmatter(rawContent);
-  if (!content.trim()) {
-    return [];
-  }
-
-  const lines = content.split('\n');
+// Character budget includes overlap. Preserve source lines even across frontmatter.
+export function chunkMarkdownNote(noteId: string, title: string, raw: string): VectorChunk[] {
   const chunks: VectorChunk[] = [];
-
-  let currentHeading = noteTitle;
-  let currentBuffer: string[] = [];
-  let chunkIndex = 0;
-
-  const flushBuffer = () => {
-    const text = currentBuffer.join('\n').trim();
-    if (text.length > 20) {
-      // Include title and heading breadcrumb for rich contextual embedding
-      const contextualText = currentHeading !== noteTitle
-        ? `[${noteTitle} > ${currentHeading}]\n${text}`
-        : `[${noteTitle}]\n${text}`;
-
-      chunks.push({
-        id: `${noteId}#chunk-${chunkIndex++}`,
-        noteId,
-        title: noteTitle,
-        heading: currentHeading,
-        content: contextualText,
-        hash: fastHash(contextualText),
-      });
-    }
-    currentBuffer = [];
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
-
-    if (headingMatch) {
-      // Heading encountered: flush previous block and update current heading
-      flushBuffer();
-      currentHeading = headingMatch[2].trim();
-      currentBuffer.push(line);
-    } else if (line.trim() === '---' || line.trim() === '***') {
-      // Horizontal rule: natural semantic split
-      flushBuffer();
-    } else {
-      currentBuffer.push(line);
-
-      // If buffer exceeds ~1200 characters and we are at an empty line or paragraph break
-      const currentLength = currentBuffer.reduce((acc, l) => acc + l.length + 1, 0);
-      if (currentLength > 1200 && line.trim() === '') {
-        flushBuffer();
+  const sourceHash = sourceVersion(raw);
+  const lines = raw.split('\n');
+  const headings: string[] = [];
+  let fence = '';
+  let start = lines[0]?.trim() === '---' ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') + 1 : 0;
+  function emit(end: number) {
+    const section = lines.slice(start, end).join('\n');
+    let line = start;
+    for (let i = 0; i < section.length;) {
+      let stop = Math.min(i + 900, section.length);
+      if (stop < section.length) {
+        const boundary = section.lastIndexOf('\n', stop);
+        if (boundary > i + 600) stop = boundary;
+        if (/[\uDC00-\uDFFF]/.test(section[stop])) stop--;
       }
+      const content = section.slice(i, stop).trim();
+      if (content) chunks.push({
+        id: noteId + '#chunk-' + chunks.length, noteId, title, content,
+        heading: headings.filter(Boolean).join(' / '), hash: fastHash(content), sourceHash,
+        lineNumber: line + (section.slice(i, stop).match(/^\s*/)?.[0].split('\n').length ?? 1) - 1,
+      });
+      if (stop === section.length) break;
+      let next = stop - 110;
+      if (/[\uDC00-\uDFFF]/.test(section[next])) next--;
+      line += section.slice(i, next).split('\n').length - 1;
+      i = next;
     }
   }
-
-  // Flush remaining buffer
-  flushBuffer();
-
+  for (let i = start; i < lines.length; i++) {
+    const marker = lines[i].match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker.startsWith(fence) && lines[i].trim() === marker) fence = '';
+      continue;
+    }
+    const heading = !fence && lines[i].match(/^ {0,3}(#{1,6})\s+(.+)/);
+    if (heading) {
+      emit(i);
+      start = i;
+      headings.length = heading[1].length - 1;
+      headings.push(heading[2].trim());
+    }
+  }
+  emit(lines.length);
   return chunks;
 }

@@ -25,3 +25,6 @@ target/
 *.njsproj
 *.sln
 *.sw?
+
+# Local review reports
+/local/artifacts/

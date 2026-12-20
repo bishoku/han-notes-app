@@ -86,13 +86,16 @@ export interface DecisionRegistry {
 export interface IStorageService {
   // ── Vault / File Tree ──
   getVaultFiles(): Promise<NoteInfo[]>;
-  getVaultTree(): Promise<FileNode[]>;
+  getVaultTree(loaded?: NoteInfo[]): Promise<FileNode[]>;
   getVaultTags(): Promise<TagCount[]>;
   getVaultPath(): Promise<string>;
   selectVaultFolder(): Promise<string | null>;
 
   // ── Note CRUD ──
+  readBodies?(ids: string[]): Promise<Map<string, string>>;
   readNote(id: string): Promise<string>;
+  /** Compare the opened version and return the exact persisted text. */
+  writeChecked?(id: string, content: string, expected?: string): Promise<string>;
   writeNote(id: string, content: string): Promise<void>;
   createNoteInFolder(parentPath: string, title: string): Promise<void>;
   createFolder(parentPath: string, folderName: string): Promise<void>;

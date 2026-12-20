@@ -1,3 +1,4 @@
+import { WorkspaceIndexService, backlinks as indexedBacklinks, request } from '../workspace/WorkspaceIndexService';
 /**
  * IndexedDBStorage — Offline, Local-First storage provider for Mobile & Unsupported Browsers.
  * 
@@ -17,7 +18,8 @@ import type {
   DecisionRegistry,
 } from './types';
 import { toNoteFilePath, normalizeNoteId, extractTitleFromId, extractFolderFromId } from '@/utils/pathUtils';
-import { updateFrontmatterFields, splitFrontmatter } from '@/utils/frontmatter';
+import { NoteConflict, stampNote } from './checkedWrite';
+import { updateFrontmatterFields } from '@/utils/frontmatter';
 import initWasm, {
   wasm_parse_yaml_frontmatter,
   wasm_parse_tasks_from_content,
@@ -85,6 +87,14 @@ const STORE_ASSETS = 'assets';
 const STORE_VAULT_FILES = 'vault_files';
 
 export class IndexedDBStorage implements IStorageService {
+  private index?: WorkspaceIndexService;
+  private async indexed(reuse = false) {
+    await ensureWasmLoaded();
+    const db = await this.getDb();
+    this.index ??= new WorkspaceIndexService('idb:' + this.currentWorkspaceId, db);
+    return this.index.load(reuse);
+  }
+
   private currentWorkspaceId: string = 'default';
   private db: IDBDatabase | null = null;
   private assetUrlCache = new Map<string, string>();
@@ -98,6 +108,7 @@ export class IndexedDBStorage implements IStorageService {
       if (this.db) {
         this.db.close();
         this.db = null;
+        this.index = undefined;
       }
       for (const url of this.assetUrlCache.values()) {
         try {
@@ -113,6 +124,7 @@ export class IndexedDBStorage implements IStorageService {
       if (this.db) {
         this.db.close();
         this.db = null;
+        this.index = undefined;
       }
       for (const url of this.assetUrlCache.values()) {
         try {
@@ -197,6 +209,7 @@ export class IndexedDBStorage implements IStorageService {
           db.close();
           if (this.db === db) {
             this.db = null;
+            this.index = undefined;
           }
         };
         this.db = db;
@@ -215,8 +228,17 @@ export class IndexedDBStorage implements IStorageService {
    */
   private async seedWelcomeNoteIfEmpty(): Promise<void> {
     try {
-      const files = await this.getAllActiveNotes();
-      if (this.currentWorkspaceId === 'default' && files.length === 0) {
+      if (this.currentWorkspaceId !== 'default' || !this.db) return;
+      const empty = await new Promise<boolean>((resolve, reject) => {
+        const req = this.db!.transaction(STORE_NOTES).objectStore(STORE_NOTES).openCursor();
+        req.onsuccess = () => {
+          if (!req.result) resolve(true);
+          else if (!req.result.value.deleted) resolve(false);
+          else req.result.continue();
+        };
+        req.onerror = () => reject(req.error);
+      });
+      if (empty && this.currentWorkspaceId === 'default') {
         const welcomeContent = `# H.A.N. Not Defteri / H.A.N. Notes
 
 Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkronizasyonlu not defterinize hoş geldiniz.
@@ -305,6 +327,7 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
   >();
 
   async getVaultFiles(): Promise<NoteInfo[]> {
+    try { return await this.indexed(); } catch { /* fallback for unsupported cache or parser */ }
     await ensureWasmLoaded();
     const records = await this.getAllActiveNotes();
 
@@ -365,8 +388,8 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
     });
   }
 
-  async getVaultTree(): Promise<FileNode[]> {
-    const [notes, folders] = await Promise.all([this.getAllActiveNotes(), this.getAllFolders()]);
+  async getVaultTree(loaded?: NoteInfo[]): Promise<FileNode[]> {
+    const [notes, folders] = await Promise.all([loaded ?? this.getVaultFiles(), this.getAllFolders()]);
 
     const rootNodes: FileNode[] = [];
     const dirMap = new Map<string, FileNode>();
@@ -468,6 +491,15 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
 
   // ── Note CRUD ──
 
+  async readBodies(ids: string[]) {
+    const store = (await this.getDb()).transaction(STORE_NOTES).objectStore(STORE_NOTES);
+    const rows: DbNoteRecord[] = ids.length > 512 && ids.length >= (await request(store.count())) / 2
+      ? await request(store.getAll())
+      : await Promise.all(ids.map(id => request(store.get(id))));
+    const wanted = new Set(ids);
+    return new Map(rows.filter(r => r && !r.deleted && wanted.has(r.id)).map(r => [r.id, r.content]));
+  }
+
   async readNote(id: string): Promise<string> {
     const record = await this.getNoteRecord(id);
     if (!record) {
@@ -477,26 +509,16 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
   }
 
   async writeNote(id: string, content: string): Promise<void> {
+    await this.writeChecked(id, content);
+  }
+
+  async writeChecked(id: string, content: string, expected?: string): Promise<string> {
     await ensureWasmLoaded();
     const cleanId = normalizeNoteId(id);
     const filePath = toNoteFilePath(cleanId);
     const title = extractTitleFromId(cleanId);
 
-    let finalContent = content;
-    if (content.trimStart().startsWith('---')) {
-      try {
-        const now = new Date().toISOString();
-        const updates: Record<string, string> = { updated_at: now };
-        const [yaml] = splitFrontmatter(content);
-        if (!yaml.includes('created_at:')) {
-          updates.created_at = now;
-        }
-        finalContent = updateFrontmatterFields(content, updates);
-      } catch (err) {
-        console.warn('[IndexedDBStorage] Failed to auto-update frontmatter timestamps:', err);
-      }
-    }
-
+    const finalContent = stampNote(content);
     let tags: string[] = [];
     try {
       const parsed = wasm_parse_yaml_frontmatter(finalContent);
@@ -527,10 +549,25 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NOTES, 'readwrite');
       const store = tx.objectStore(STORE_NOTES);
-      const req = store.put(record);
-
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      tx.addEventListener('complete', () => this.index?.invalidate());
+      record.updatedAt = Date.now();
+      let conflict = false;
+      tx.oncomplete = () => resolve(finalContent);
+      tx.onabort = () => reject(conflict ? new NoteConflict() : tx.error ?? new Error('Note transaction aborted'));
+      if (expected === undefined) {
+        store.put(record);
+      } else {
+        // Same readwrite transaction serializes concurrent tabs, including deletes.
+        const read = store.get(cleanId);
+        read.onsuccess = () => {
+          if (read.result?.deleted || read.result?.content !== expected) {
+            conflict = true;
+            tx.abort();
+          } else {
+            store.put(record);
+          }
+        };
+      }
     });
   }
 
@@ -592,6 +629,7 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
       // Folder move
       return new Promise((resolve, reject) => {
         const tx = db.transaction([STORE_NOTES, STORE_FOLDERS], 'readwrite');
+        tx.addEventListener('complete', () => this.index?.invalidate());
         const noteStore = tx.objectStore(STORE_NOTES);
         const folderStore = tx.objectStore(STORE_FOLDERS);
 
@@ -649,6 +687,7 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
 
     return new Promise((resolve, reject) => {
       const tx = db.transaction([STORE_NOTES, STORE_FOLDERS], 'readwrite');
+      tx.addEventListener('complete', () => this.index?.invalidate());
       const noteStore = tx.objectStore(STORE_NOTES);
       const folderStore = tx.objectStore(STORE_FOLDERS);
 
@@ -663,6 +702,7 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
               ...rec,
               deleted: true,
               deletedAt: Date.now(),
+              updatedAt: Date.now(),
             });
           }
         };
@@ -677,6 +717,7 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
                 ...n,
                 deleted: true,
                 deletedAt: Date.now(),
+                updatedAt: Date.now(),
               });
             }
           }
@@ -729,6 +770,7 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
     const db = await this.getDb();
     return new Promise((resolve, reject) => {
       const tx = db.transaction([STORE_NOTES, STORE_FOLDERS], 'readwrite');
+      tx.addEventListener('complete', () => this.index?.invalidate());
       const noteStore = tx.objectStore(STORE_NOTES);
       const folderStore = tx.objectStore(STORE_FOLDERS);
 
@@ -779,12 +821,13 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
   async updateNoteTags(id: string, tags: string[]): Promise<void> {
     const content = await this.readNote(id);
     const newContent = updateFrontmatterFields(content, { tags });
-    await this.writeNote(id, newContent);
+    await this.writeChecked(id, newContent, content);
   }
 
   // ── Tasks ──
 
   async getGlobalTasks(): Promise<TaskInfo[]> {
+    try { return (await this.indexed(true)).flatMap(n => n.tasks ?? []); } catch { /* fall back to source */ }
     await ensureWasmLoaded();
     const notes = await this.getAllActiveNotes();
     const allTasks: TaskInfo[] = [];
@@ -842,7 +885,7 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
       lines[lineNumber] = completed
         ? lines[lineNumber].replace('[ ]', '[x]')
         : lines[lineNumber].replace('[x]', '[ ]').replace('[X]', '[ ]');
-      await this.writeNote(noteId, lines.join('\n'));
+      await this.writeChecked(noteId, lines.join('\n'), content);
     }
   }
 
@@ -884,13 +927,14 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
         ? `${indent}- [${checkChar}] ${content} <!-- task:${JSON.stringify(meta)} -->`
         : `${indent}- [${checkChar}] ${content}`;
 
-      await this.writeNote(noteId, lines.join('\n'));
+      await this.writeChecked(noteId, lines.join('\n'), fileContent);
     }
   }
 
   // ── Decisions ──
 
   async getGlobalDecisions(): Promise<DecisionInfo[]> {
+    try { return (await this.indexed(true)).flatMap(n => n.decisions ?? []); } catch { /* fall back to source */ }
     await ensureWasmLoaded();
     const notes = await this.getAllActiveNotes();
     const allDecisions: DecisionInfo[] = [];
@@ -965,13 +1009,14 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
       if (relatedNotes && relatedNotes.length > 0) meta.related_notes = relatedNotes;
       const jsonMeta = JSON.stringify(meta);
       lines[lineNumber] = `${indent}- [D] ${content} <!-- decision:${jsonMeta} -->`;
-      await this.writeNote(noteId, lines.join('\n'));
+      await this.writeChecked(noteId, lines.join('\n'), fileContent);
     }
   }
 
   // ── Backlinks ──
 
   async getBacklinks(targetNoteId: string): Promise<BacklinkInfo[]> {
+    try { return indexedBacklinks(await this.indexed(true), targetNoteId); } catch { /* fall back to source */ }
     await ensureWasmLoaded();
     const notes = await this.getAllActiveNotes();
     const backlinks: BacklinkInfo[] = [];
