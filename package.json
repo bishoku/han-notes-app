@@ -24,7 +24,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:layout": "node scripts/test-layout.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
@@ -88,6 +89,7 @@
     "@types/turndown": "^5.0.6",
     "@vitejs/plugin-react": "^6.0.4",
     "oxlint": "^1.75.0",
+    "playwright-core": "1.63.0",
     "typescript": "~6.0.2",
     "vite": "^8.2.0",
     "vitest": "^5.0.1"
