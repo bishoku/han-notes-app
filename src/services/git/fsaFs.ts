@@ -25,7 +25,10 @@ function normalizePath(p?: string): string[] {
 }
 
 export class FsaGitFs {
+  private readonly root?: FileSystemDirectoryHandle;
+  constructor(root?: FileSystemDirectoryHandle) { this.root = root; }
   private getRoot(): FileSystemDirectoryHandle {
+    if (this.root) return this.root;
     const s = storage as any;
     if (s && s.getDir) {
       return s.getDir();

@@ -38,11 +38,14 @@ export const NoteHistoryDrawer: React.FC = () => {
     selectHistoryCommit,
     loadMoreHistory,
     revertNote,
+    historyError,
+    settings,
   } = useGitStore();
 
-  const { notes } = useNoteStore();
+  const { notes, currentNoteId } = useNoteStore();
   const [isReverting, setIsReverting] = useState(false);
-  const [confirmRevertOpen, setConfirmRevertOpen] = useState(false);
+  const [confirmHash, setConfirmHash] = useState('');
+  const [shown, setShown] = useState(500);
 
   if (!isHistoryDrawerOpen || !historyNoteId) return null;
 
@@ -54,7 +57,7 @@ export const NoteHistoryDrawer: React.FC = () => {
     setIsReverting(true);
     const success = await revertNote(historyNoteId, selectedCommit.hash);
     setIsReverting(false);
-    setConfirmRevertOpen(false);
+    setConfirmHash('');
     if (success) {
       closeHistoryDrawer();
     }
@@ -78,6 +81,16 @@ export const NoteHistoryDrawer: React.FC = () => {
         className="w-full max-w-4xl h-full bg-white dark:bg-zinc-900 border-l border-gray-200 dark:border-zinc-800 shadow-2xl flex flex-col animate-in slide-in-from-right duration-250 select-text"
         onClick={(e) => e.stopPropagation()}
       >
+        {historyError && (
+          <div role="alert" className="p-2 text-xs text-red-500">
+            {t('historyFailed')}
+          </div>
+        )}
+        {diffResult && shown < diffResult.lines.length && (
+          <button onClick={() => setShown(shown + 500)}>
+            {t('moreLines')} ({shown}/{diffResult.lines.length})
+          </button>
+        )}
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-zinc-900/50">
           <div className="flex items-center gap-3 min-w-0">
@@ -126,35 +139,49 @@ export const NoteHistoryDrawer: React.FC = () => {
               <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-gray-400">
                 <AlertCircle className="w-8 h-8 stroke-1 mb-2 opacity-60" />
                 <span className="text-xs font-medium">{t('gitHistoryEmpty')}</span>
-                <span className="text-[11px] text-gray-500 mt-1">
-                  {t('gitHistoryEmptyDesc')}
-                </span>
+                <span className="text-[11px] text-gray-500 mt-1">{t('gitHistoryEmptyDesc')}</span>
               </div>
             ) : (
               <div className="p-2 space-y-1.5">
-                {historyCommits.map((commit, idx) => {
+                {historyCommits.map((commit) => {
                   const isSelected = selectedCommit?.hash === commit.hash;
                   return (
                     <button
                       key={commit.hash}
-                      onClick={() => selectHistoryCommit(commit)}
+                      onClick={() => {
+                        setShown(500);
+                        setConfirmHash('');
+                        void selectHistoryCommit(commit);
+                      }}
                       className={cn(
                         'w-full text-left p-3 rounded-xl transition-all flex flex-col gap-1 border cursor-pointer',
                         isSelected
                           ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-300 dark:border-purple-800/60 shadow-2xs'
-                          : 'bg-white dark:bg-zinc-900/60 border-gray-200/70 dark:border-zinc-800/60 hover:bg-gray-100/70 dark:hover:bg-zinc-800/50'
+                          : 'bg-white dark:bg-zinc-900/60 border-gray-200/70 dark:border-zinc-800/60 hover:bg-gray-100/70 dark:hover:bg-zinc-800/50',
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <GitCommit className={cn('w-3.5 h-3.5 shrink-0', isSelected ? 'text-purple-600 dark:text-purple-400' : 'text-gray-400')} />
-                          <span className={cn('text-xs font-medium truncate', isSelected ? 'text-purple-900 dark:text-purple-200' : 'text-gray-800 dark:text-gray-200')}>
+                          <GitCommit
+                            className={cn(
+                              'w-3.5 h-3.5 shrink-0',
+                              isSelected ? 'text-purple-600 dark:text-purple-400' : 'text-gray-400',
+                            )}
+                          />
+                          <span
+                            className={cn(
+                              'text-xs font-medium truncate',
+                              isSelected
+                                ? 'text-purple-900 dark:text-purple-200'
+                                : 'text-gray-800 dark:text-gray-200',
+                            )}
+                          >
                             {commit.message || 'Snapshot'}
                           </span>
                         </div>
-                        {idx === 0 && (
+                        {commit.source === 'git' && (
                           <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium">
-                            {t('statusUpToDate')}
+                            Git
                           </span>
                         )}
                       </div>
@@ -162,12 +189,15 @@ export const NoteHistoryDrawer: React.FC = () => {
                       <div className="flex items-center justify-between text-[10px] text-gray-500 dark:text-gray-400 pt-1 border-t border-gray-100 dark:border-zinc-800/40">
                         <span className="flex items-center gap-1">
                           <Clock className="w-2.5 h-2.5" />
-                          {new Date(commit.timestamp).toLocaleString(i18n.language === 'tr' ? 'tr-TR' : 'en-US', {
-                            day: '2-digit',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
+                          {new Date(commit.timestamp).toLocaleString(
+                            i18n.language === 'tr' ? 'tr-TR' : 'en-US',
+                            {
+                              day: '2-digit',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            },
+                          )}
                         </span>
                         <span className="font-mono text-[9px] px-1 rounded bg-black/5 dark:bg-white/5">
                           {commit.shortHash}
@@ -221,7 +251,22 @@ export const NoteHistoryDrawer: React.FC = () => {
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => setConfirmRevertOpen(true)}
+                      disabled={!diffResult || isReverting}
+                      className="text-xs bg-purple-600 text-white rounded px-3 py-2 disabled:opacity-50"
+                      onClick={async () => {
+                        setIsReverting(true);
+                        if (await revertNote(historyNoteId, selectedCommit.hash, true))
+                          closeHistoryDrawer();
+                        setIsReverting(false);
+                      }}
+                    >
+                      {t('restoreCopy')}
+                    </button>
+                    <button
+                      disabled={
+                        !diffResult || isReverting || currentNoteId !== historyNoteId || !settings.history
+                      }
+                      onClick={() => setConfirmHash(selectedCommit.hash)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-100 dark:hover:bg-purple-900/60 rounded-lg border border-purple-200 dark:border-purple-800 transition-colors shadow-2xs cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
@@ -237,7 +282,7 @@ export const NoteHistoryDrawer: React.FC = () => {
                       <Loader2 className="w-6 h-6 animate-spin text-purple-500 mr-2" />
                       <span>{t('gitCalculatingDiff')}</span>
                     </div>
-                  ) : !diffResult || diffResult.lines.length === 0 ? (
+                  ) : !diffResult ? null : diffResult.lines.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center text-gray-400">
                       <Check className="w-8 h-8 text-emerald-500 mb-2" />
                       <span className="text-xs font-medium text-gray-700 dark:text-gray-300">
@@ -248,7 +293,7 @@ export const NoteHistoryDrawer: React.FC = () => {
                     <div className="border border-gray-200 dark:border-zinc-800 rounded-xl overflow-hidden bg-white dark:bg-zinc-900">
                       <table className="w-full border-collapse">
                         <tbody>
-                          {diffResult.lines.map((line, lineIdx) => {
+                          {diffResult.lines.slice(0, shown).map((line, lineIdx) => {
                             const isAdd = line.type === 'add';
                             const isDel = line.type === 'delete';
 
@@ -258,7 +303,8 @@ export const NoteHistoryDrawer: React.FC = () => {
                                 className={cn(
                                   'hover:bg-black/5 dark:hover:bg-white/5 transition-colors',
                                   isAdd && 'bg-emerald-500/10 text-emerald-900 dark:text-emerald-200',
-                                  isDel && 'bg-red-500/10 text-red-900 dark:text-red-200 line-through opacity-80'
+                                  isDel &&
+                                    'bg-red-500/10 text-red-900 dark:text-red-200 line-through opacity-80',
                                 )}
                               >
                                 {/* Old Line No */}
@@ -299,7 +345,7 @@ export const NoteHistoryDrawer: React.FC = () => {
         </div>
 
         {/* Confirmation Modal for Revert */}
-        {confirmRevertOpen && selectedCommit && (
+        {selectedCommit && confirmHash === selectedCommit.hash && diffResult && (
           <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
             <div className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-2xl p-6 border border-gray-200 dark:border-zinc-800 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150">
               <div className="flex items-center gap-3 text-purple-600 dark:text-purple-400">
@@ -312,12 +358,14 @@ export const NoteHistoryDrawer: React.FC = () => {
               </div>
 
               <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
-                {t('gitRevertModalMessage', { message: selectedCommit.message || selectedCommit.shortHash })}
+                {t('gitRevertModalMessage', {
+                  message: selectedCommit.message || selectedCommit.shortHash,
+                })}
               </p>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
-                  onClick={() => setConfirmRevertOpen(false)}
+                  onClick={() => setConfirmHash('')}
                   disabled={isReverting}
                   className="px-4 py-2 text-xs font-medium rounded-xl text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors"
                 >
@@ -343,4 +391,3 @@ export const NoteHistoryDrawer: React.FC = () => {
     </div>
   );
 };
-

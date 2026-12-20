@@ -804,16 +804,10 @@ pub fn run() {
             get_vault_tags,
             update_note_tags,
             git_status,
-            git_init,
-            git_commit,
             git_log,
             git_diff,
             git_show,
-            git_revert_file,
             git_remote_get,
-            git_remote_set,
-            git_pull,
-            git_push
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1051,15 +1045,6 @@ pub struct GitStatusDto {
     pub remote_url: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Default)]
-pub struct GitSyncResultDto {
-    pub success: bool,
-    pub message: String,
-    #[serde(rename = "updatedFiles")]
-    pub updated_files: Option<Vec<String>>,
-    pub conflict: Option<bool>,
-}
-
 fn validate_git_commit_ref(commit_hash: &str) -> Result<&str, String> {
     let trimmed = commit_hash.trim();
     if trimmed.is_empty()
@@ -1182,31 +1167,6 @@ fn git_status(app: AppHandle) -> Result<GitStatusDto, String> {
 }
 
 #[tauri::command]
-fn git_init(app: AppHandle) -> Result<(), String> {
-    let vault_dir = get_vault_path(&app)?;
-    run_git(&vault_dir, &["init"])?;
-    let _ = run_git(&vault_dir, &["checkout", "-b", "main"]);
-    let _ = run_git(&vault_dir, &["add", "-A"]);
-    let _ = run_git(&vault_dir, &["commit", "-m", "İlk yerel versiyon (Initial commit)"]);
-    Ok(())
-}
-
-#[tauri::command]
-fn git_commit(app: AppHandle, message: String) -> Result<String, String> {
-    let vault_dir = get_vault_path(&app)?;
-    run_git(&vault_dir, &["add", "-A"])?;
-    if let Ok(st) = run_git(&vault_dir, &["status", "--porcelain"]) {
-        if st.trim().is_empty() {
-            let hash = run_git(&vault_dir, &["rev-parse", "HEAD"]).unwrap_or_default();
-            return Ok(hash.trim().to_string());
-        }
-    }
-    run_git(&vault_dir, &["commit", "-m", &message])?;
-    let hash = run_git(&vault_dir, &["rev-parse", "HEAD"])?;
-    Ok(hash.trim().to_string())
-}
-
-#[tauri::command]
 fn git_log(app: AppHandle, file_path: Option<String>, limit: Option<usize>) -> Result<Vec<GitCommitDto>, String> {
     let vault_dir = get_vault_path(&app)?;
     let limit_num = limit.unwrap_or(50).to_string();
@@ -1260,78 +1220,9 @@ fn git_show(app: AppHandle, file_path: String, commit_hash: String) -> Result<St
 }
 
 #[tauri::command]
-fn git_revert_file(app: AppHandle, file_path: String, commit_hash: String) -> Result<(), String> {
-    let vault_dir = get_vault_path(&app)?;
-    let valid_hash = validate_git_commit_ref(&commit_hash)?;
-    let _ = resolve_note_path(&vault_dir, &file_path)?;
-    let target_path = if file_path.ends_with(".md") { file_path.clone() } else { format!("{}.md", file_path) };
-    run_git(&vault_dir, &["checkout", valid_hash, "--", &target_path])?;
-    let short_hash = if valid_hash.len() > 7 { &valid_hash[..7] } else { valid_hash };
-    let _ = run_git(&vault_dir, &["commit", "-m", &format!("Geri yüklendi ({}): {}", short_hash, target_path)]);
-    Ok(())
-}
-
-#[tauri::command]
 fn git_remote_get(app: AppHandle) -> Result<Option<String>, String> {
     let vault_dir = get_vault_path(&app)?;
     Ok(run_git(&vault_dir, &["remote", "get-url", "origin"]).ok().map(|s| s.trim().to_string()))
-}
-
-#[tauri::command]
-fn git_remote_set(app: AppHandle, url: String) -> Result<(), String> {
-    let vault_dir = get_vault_path(&app)?;
-    let has_origin = run_git(&vault_dir, &["remote", "get-url", "origin"]).is_ok();
-    if has_origin {
-        run_git(&vault_dir, &["remote", "set-url", "origin", &url])?;
-    } else {
-        run_git(&vault_dir, &["remote", "add", "origin", &url])?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn git_pull(app: AppHandle) -> Result<GitSyncResultDto, String> {
-    let vault_dir = get_vault_path(&app)?;
-    let branch = run_git(&vault_dir, &["branch", "--show-current"]).unwrap_or_else(|_| "main".to_string()).trim().to_string();
-    
-    match run_git(&vault_dir, &["pull", "--rebase", "origin", &branch]) {
-        Ok(out) => Ok(GitSyncResultDto {
-            success: true,
-            message: out.trim().to_string(),
-            updated_files: None,
-            conflict: Some(false),
-        }),
-        Err(err) => {
-            let has_conflict = err.contains("CONFLICT") || err.contains("conflict");
-            Ok(GitSyncResultDto {
-                success: false,
-                message: err,
-                updated_files: None,
-                conflict: Some(has_conflict),
-            })
-        }
-    }
-}
-
-#[tauri::command]
-fn git_push(app: AppHandle) -> Result<GitSyncResultDto, String> {
-    let vault_dir = get_vault_path(&app)?;
-    let branch = run_git(&vault_dir, &["branch", "--show-current"]).unwrap_or_else(|_| "main".to_string()).trim().to_string();
-    
-    match run_git(&vault_dir, &["push", "-u", "origin", &branch]) {
-        Ok(out) => Ok(GitSyncResultDto {
-            success: true,
-            message: out.trim().to_string(),
-            updated_files: None,
-            conflict: Some(false),
-        }),
-        Err(err) => Ok(GitSyncResultDto {
-            success: false,
-            message: err,
-            updated_files: None,
-            conflict: Some(false),
-        }),
-    }
 }
 
 #[cfg(test)]

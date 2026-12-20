@@ -12,7 +12,6 @@ import { IndexedDBStorage } from '@/services/storage/IndexedDBStorage';
 import { TauriStorage } from '@/services/storage/TauriStorage';
 import type { IStorageService } from '@/services/storage/types';
 import { useNoteStore } from '@/store/noteStore';
-import { useGitStore } from '@/store/gitStore';
 
 /**
  * Creates and initializes an isolated IStorageService instance for the target workspace.
@@ -169,11 +168,6 @@ export async function moveNodeToWorkspace(
   // ── Update target workspace access timestamp ──
   targetWs.updatedAt = Date.now();
   await workspaceManager.saveWorkspace(targetWs);
-
-  // ── Git snapshot for source workspace ──
-  if (typeof window !== 'undefined') {
-    useGitStore.getState().createSnapshot(`Farklı alana taşındı: ${srcRelPath} -> [${targetWs.name}]`);
-  }
 
   return {
     success: true,

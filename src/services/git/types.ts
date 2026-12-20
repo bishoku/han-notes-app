@@ -10,6 +10,7 @@ export interface GitCommitInfo {
   date: string;
   timestamp: number;
   message: string;
+  source?: 'history' | 'git';
 }
 
 export interface GitFileStatus {
@@ -47,7 +48,7 @@ export interface GitDiffResult {
 
 export interface GitSyncSettings {
   enabled: boolean;
-  mode: 'local' | 'bitbucket' | 'github' | 'custom';
+  mode: 'local' | 'bitbucket' | 'github';
   remoteUrl: string;
   branch: string;
   authorName: string;
@@ -56,7 +57,10 @@ export interface GitSyncSettings {
   autoCommitIntervalMinutes: number; // e.g. 3, 5, 10
   autoSync: boolean;
   autoSyncIntervalMinutes: number; // e.g. 5, 15, 30
-  githubPat?: string;
+  history: boolean;
+  days: number;
+  mb: number;
+  assets: boolean;
 }
 
 export interface GitSyncResult {
@@ -70,14 +74,6 @@ export interface IGitService {
   isSupported(): boolean;
   getStatus(): Promise<GitStatusInfo>;
   init(): Promise<void>;
-  createCommit(message: string): Promise<string>;
   getNoteHistory(filePath?: string, limit?: number): Promise<GitCommitInfo[]>;
-  getNoteDiff(filePath: string, commitHash?: string): Promise<GitDiffResult>;
   getFileContentAtCommit(filePath: string, commitHash: string): Promise<string>;
-  revertNoteToCommit(filePath: string, commitHash: string): Promise<void>;
-  getRemoteUrl(): Promise<string | null>;
-  setRemoteUrl(url: string): Promise<void>;
-  pull(): Promise<GitSyncResult>;
-  push(): Promise<GitSyncResult>;
-  sync(commitMessage?: string): Promise<GitSyncResult>;
 }

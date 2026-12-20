@@ -1,86 +1,30 @@
-/**
- * diffHelper.ts — High performance line-by-line diff calculator for Markdown & code.
- * Computes additions (+), deletions (-), and unchanged context lines between two texts.
- */
-import type { GitDiffLine, GitDiffResult } from './types';
+import { diffArrays } from 'diff';
+import type { GitDiffResult, GitDiffLine } from './types';
 
-/**
- * Calculates a line-by-line diff between two strings using Longest Common Subsequence (LCS).
- */
-export function computeLineDiff(oldText: string, newText: string, filePath = ''): GitDiffResult {
-  const oldLines = oldText ? oldText.split('\n') : [];
-  const newLines = newText ? newText.split('\n') : [];
-
-  const matrix: number[][] = Array(oldLines.length + 1)
-    .fill(0)
-    .map(() => Array(newLines.length + 1).fill(0));
-
-  for (let i = 1; i <= oldLines.length; i++) {
-    for (let j = 1; j <= newLines.length; j++) {
-      if (oldLines[i - 1] === newLines[j - 1]) {
-        matrix[i][j] = matrix[i - 1][j - 1] + 1;
-      } else {
-        matrix[i][j] = Math.max(matrix[i - 1][j], matrix[i][j - 1]);
-      }
-    }
-  }
-
+export function computeLineDiff(filePath: string, oldContent: string, newContent: string): GitDiffResult {
   const lines: GitDiffLine[] = [];
-  let i = oldLines.length;
-  let j = newLines.length;
-
-  const rawDiff: Array<{ type: 'add' | 'delete' | 'context'; content: string; oldIdx?: number; newIdx?: number }> = [];
-
-  while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && oldLines[i - 1] === newLines[j - 1]) {
-      rawDiff.push({ type: 'context', content: oldLines[i - 1], oldIdx: i, newIdx: j });
-      i--;
-      j--;
-    } else if (j > 0 && (i === 0 || matrix[i][j - 1] >= matrix[i - 1][j])) {
-      rawDiff.push({ type: 'add', content: newLines[j - 1], newIdx: j });
-      j--;
-    } else if (i > 0 && (j === 0 || matrix[i][j - 1] < matrix[i - 1][j])) {
-      rawDiff.push({ type: 'delete', content: oldLines[i - 1], oldIdx: i });
-      i--;
-    }
+  let old = 0,
+    next = 0,
+    additions = 0,
+    deletions = 0;
+  if (oldContent !== newContent) {
+    const a = oldContent.split('\n'),
+      b = newContent.split('\n');
+    const chunks = diffArrays(a, b, { timeout: 800, maxEditLength: 2000 }) ?? [
+      { removed: true, added: false, value: a },
+      { added: true, removed: false, value: b },
+    ];
+    for (const part of chunks)
+      for (const content of part.value) {
+        if (part.added) additions++;
+        if (part.removed) deletions++;
+        lines.push({
+          content,
+          type: part.added ? 'add' : part.removed ? 'delete' : 'context',
+          oldLineNumber: part.added ? undefined : ++old,
+          newLineNumber: part.removed ? undefined : ++next,
+        });
+      }
   }
-
-  rawDiff.reverse();
-
-  let additions = 0;
-  let deletions = 0;
-
-  for (const item of rawDiff) {
-    if (item.type === 'add') {
-      additions++;
-      lines.push({
-        type: 'add',
-        content: item.content,
-        newLineNumber: item.newIdx,
-      });
-    } else if (item.type === 'delete') {
-      deletions++;
-      lines.push({
-        type: 'delete',
-        content: item.content,
-        oldLineNumber: item.oldIdx,
-      });
-    } else {
-      lines.push({
-        type: 'context',
-        content: item.content,
-        oldLineNumber: item.oldIdx,
-        newLineNumber: item.newIdx,
-      });
-    }
-  }
-
-  return {
-    filePath,
-    oldContent: oldText,
-    newContent: newText,
-    lines,
-    additions,
-    deletions,
-  };
+  return { filePath, oldContent, newContent, lines, additions, deletions };
 }

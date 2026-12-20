@@ -1,3 +1,4 @@
+import { useDraftLifecycle } from '@/hooks/useDraftLifecycle';
 import React, { useEffect, useState, Suspense } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -52,6 +53,7 @@ function isTauri(): boolean {
 }
 
 export const MainLayout: React.FC = () => {
+  useDraftLifecycle();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -143,7 +145,10 @@ export const MainLayout: React.FC = () => {
         const currentNoteId = useNoteStore.getState().currentNoteId;
         const note = useNoteStore.getState().notes.find((n) => n.id === currentNoteId);
         const title = note?.title || currentNoteId?.split('/').pop() || 'Manuel snapshot';
-        await useGitStore.getState().createSnapshot(`Manuel snapshot: ${title}`);
+        if(!await useGitStore.getState().createSnapshot()){
+          showToast(t('snapshotFailed'),{type:'error'});
+          return;
+        }
         showToast(t('snapshotCreated', 'Anlık görüntü kaydedildi'), {
           description: title,
           type: 'success',

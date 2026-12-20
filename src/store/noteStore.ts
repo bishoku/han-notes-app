@@ -1,3 +1,5 @@
+import { draftRevision, flushDraft, hasDraft, requireSavedDraft, useEditorDraft } from './editorDraft';
+import { NoteConflict } from '@/services/storage/checkedWrite';
 import { create } from 'zustand';
 import { storage } from '@/services/storage';
 import { useGraphStore } from '@/store/graphStore';
@@ -8,7 +10,6 @@ import { indexingCoordinator } from '@/services/ai/indexingCoordinator';
 import { eventBus } from '@/lib/eventBus';
 import {
   normalizeNoteId,
-  extractTitleFromId,
   extractFolderFromId,
   isNoteIdMatch,
 } from '@/utils/pathUtils';
@@ -21,25 +22,31 @@ export type { FileNode, NoteInfo, TagCount, BacklinkInfo };
 // Debounce timer registry for noteStore operations
 const debounceTimers = {
   backlink: null as ReturnType<typeof setTimeout> | null,
-  storeContent: null as ReturnType<typeof setTimeout> | null,
-  gitStatus: null as ReturnType<typeof setTimeout> | null,
+
 };
 
-let activeLoadingNoteId: string | null = null;
+let vaultRequest = 0;
+let selectionRequest = 0;
+let refreshRequest = 0;
+// The editor text may differ from the disk snapshot by generated YAML timestamps.
+let persisted: { id: string; text: string } | undefined;
+
+export function currentPersisted(id:string) { return persisted?.id===id ? persisted.text : undefined; }
+
+export function invalidateNoteReads() {
+  vaultRequest++;
+  selectionRequest++;
+  refreshRequest++;
+  persisted = undefined;
+  clearDebounceTimers();
+}
 
 function clearDebounceTimers() {
   if (debounceTimers.backlink) {
     clearTimeout(debounceTimers.backlink);
     debounceTimers.backlink = null;
   }
-  if (debounceTimers.storeContent) {
-    clearTimeout(debounceTimers.storeContent);
-    debounceTimers.storeContent = null;
-  }
-  if (debounceTimers.gitStatus) {
-    clearTimeout(debounceTimers.gitStatus);
-    debounceTimers.gitStatus = null;
-  }
+
 }
 
 /**
@@ -105,6 +112,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
   vaultPath: null,
 
   loadVault: async () => {
+    const request = ++vaultRequest;
     try {
       // 1. Fetch vault files and path in parallel
       const [notes, vaultPath] = await Promise.all([
@@ -112,16 +120,21 @@ export const useNoteStore = create<NoteState>((set, get) => ({
         storage.getVaultPath().catch(() => null),
       ]);
 
+      if (request !== vaultRequest) return;
       // 2. Derive tags directly from notes without duplicate disk scans
       const vaultTags = deriveVaultTags(notes);
 
       set({ notes, vaultPath, vaultTags });
 
       // 3. Load file tree
-      await get().loadVaultTree();
+      const fileTree = await storage.getVaultTree(notes);
+      if (request !== vaultRequest) return;
+      set({ fileTree });
 
       // 4. Non-blocking graph store sync
       useGraphStore.getState().buildFullGraph(notes);
+
+      if (hasDraft()) return;
 
       // 5. Select first note if nothing is selected, or refresh current note if still exists
       if (notes.length > 0 && !get().currentNoteId) {
@@ -137,8 +150,6 @@ export const useNoteStore = create<NoteState>((set, get) => ({
         }
       }
 
-      // 6. Non-blocking Git status refresh
-      useGitStore.getState().refreshStatus().catch(() => {});
     } catch (e) {
       console.error('Failed to load vault:', e);
     }
@@ -146,9 +157,12 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
   switchVault: async () => {
     try {
+      await requireSavedDraft();
       clearDebounceTimers();
       const selected = await storage.selectVaultFolder();
       if (selected) {
+        indexingCoordinator.cancelPendingUpdates();
+        useGraphStore.getState().resetGraph();
         set({
           currentNoteId: null,
           currentNoteContent: '',
@@ -184,37 +198,21 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
   selectNote: async (id: string, force = false) => {
     const cleanId = normalizeNoteId(id);
-    if (!force && activeLoadingNoteId === cleanId) {
-      return;
-    }
+    const request = ++selectionRequest;
+    const prevId = get().currentNoteId;
+    if (!force && prevId === cleanId) return;
+    if (prevId !== cleanId) eventBus.emit('note:flush-save');
 
     try {
-      const prevId = get().currentNoteId;
-      const prevContent = get().currentNoteContent;
-
-      if (!force && prevId === cleanId && get().currentNoteContent) {
-        // Even if same note is re-clicked, check if content changed on disk (e.g. after sync or git)
-        try {
-          const diskContent = await storage.readNote(cleanId);
-          if (diskContent === prevContent) {
-            return;
-          }
-          set({ currentNoteContent: diskContent });
-          eventBus.emit('note:reloaded', { noteId: cleanId, content: diskContent });
-          get().loadBacklinks(cleanId);
-        } catch {}
-        return;
-      }
-
-      activeLoadingNoteId = cleanId;
-
-      // 0. Flush any pending save on the previous note BEFORE mutating currentNoteId
-      if (prevId && prevId !== cleanId) {
-        eventBus.emit('note:flush-save');
-      }
-
-      // 1. Read note and update UI state immediately
+      if (!await flushDraft() || request !== selectionRequest) return;
+      const revision = draftRevision();
       const content = await storage.readNote(cleanId);
+      if (prevId === cleanId && draftRevision() !== revision) return;
+      // Another keystroke may arrive during the read.
+      if (request !== selectionRequest || !await flushDraft() || request !== selectionRequest) return;
+      refreshRequest++;
+      persisted = { id: cleanId, text: content };
+      useEditorDraft.setState({ status: 'idle' });
       const parentDir = extractFolderFromId(cleanId);
 
       set({ currentNoteId: cleanId, currentNoteContent: content, activeFolderPath: parentDir });
@@ -227,38 +225,26 @@ export const useNoteStore = create<NoteState>((set, get) => ({
       // 3. Non-blocking snapshot of previous note in background
       if (prevId && prevId !== cleanId) {
         useUiStore.getState().closePdfSplitReader();
-        const prevNote = get().notes.find((n) => n.id === prevId);
-        const prevTitle = prevNote?.title || extractTitleFromId(prevId);
-        setTimeout(async () => {
-          try {
-            await useGitStore.getState().createSnapshot(`Not kaydedildi: ${prevTitle}`);
-          } catch (e) {
-            console.warn('Background snapshot error:', e);
-          }
-        }, 100);
+        void useGitStore.getState().checkpoint?.();
       }
 
-      // 4. Flush pending AI edits for previous note if AI is enabled
-      if (useAiStore.getState().settings.enabled && prevId && prevContent) {
-        const prevNote = get().notes.find((n) => n.id === prevId);
-        const prevTitle = prevNote?.title || extractTitleFromId(prevId);
-        indexingCoordinator.flushImmediate(prevId, prevTitle, prevContent);
-      }
+      // Flush saved edits without queuing a stale snapshot on every navigation.
+      if (prevId && prevId !== cleanId) void indexingCoordinator.flushPendingNotes();
     } catch (e) {
       console.error('Failed to read note:', e);
-    } finally {
-      if (activeLoadingNoteId === cleanId) {
-        activeLoadingNoteId = null;
-      }
     }
   },
 
   refreshCurrentNote: async () => {
     const { currentNoteId } = get();
-    if (!currentNoteId) return;
+    if (!currentNoteId || hasDraft()) return;
+    const revision = draftRevision();
+    const request = ++refreshRequest;
     try {
       const content = await storage.readNote(currentNoteId);
-      set({ currentNoteContent: content });
+      if (request !== refreshRequest || revision !== draftRevision() ||
+          currentNoteId !== get().currentNoteId || hasDraft()) return;
+      if (persisted?.id === currentNoteId && persisted.text === content) return;
       eventBus.emit('note:reloaded', { noteId: currentNoteId, content });
       get().loadBacklinks(currentNoteId);
       useGraphStore.getState().updateNoteContent(currentNoteId, content);
@@ -294,17 +280,9 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
   updateNoteTags: async (id: string, tags: string[]) => {
     try {
-      // Cancel any pending debounced content sync timers — a stale storeContent
-      // timer from a prior updateNote call would overwrite currentNoteContent
-      // with old content (without the new tags) 2 seconds later.
-      clearDebounceTimers();
-
+      await requireSavedDraft();
       await storage.updateNoteTags(id, tags);
       await get().loadVault();
-      if (get().currentNoteId === id) {
-        const content = await storage.readNote(id);
-        set({ currentNoteContent: content });
-      }
     } catch (e) {
       console.error('Failed to update note tags:', e);
     }
@@ -329,21 +307,20 @@ export const useNoteStore = create<NoteState>((set, get) => ({
     const noteId = targetNoteId || get().currentNoteId;
     if (!noteId) return;
 
+    if (get().currentNoteId !== noteId) throw new NoteConflict();
+    const expected = persisted?.id === noteId ? persisted.text : get().currentNoteContent;
+    const stored = storage.writeChecked
+      ? await storage.writeChecked(noteId, content, expected)
+      : await storage.writeNote(noteId, content).then(() => content);
+
+    useGitStore.getState().edited?.(noteId,expected,stored);
+    if (get().currentNoteId === noteId) {
+      persisted = { id: noteId, text: stored };
+      refreshRequest++;
+      set({ currentNoteContent: content });
+    }
     try {
-      await storage.writeNote(noteId, content);
-
       if (get().currentNoteId === noteId) {
-        // Debounced store state sync (2s) — keeps currentNoteContent fresh for
-        // imperative consumers (ChatDrawer, aiStore) without triggering reactive
-        // subscribers on every 400ms save cycle
-        if (debounceTimers.storeContent) clearTimeout(debounceTimers.storeContent);
-        debounceTimers.storeContent = setTimeout(() => {
-          if (get().currentNoteId === noteId) {
-            set({ currentNoteContent: content });
-          }
-          debounceTimers.storeContent = null;
-        }, 2000);
-
         // Debounced backlink refresh (2s)
         if (debounceTimers.backlink) clearTimeout(debounceTimers.backlink);
         debounceTimers.backlink = setTimeout(() => {
@@ -354,29 +331,16 @@ export const useNoteStore = create<NoteState>((set, get) => ({
         }, 2000);
       }
 
-      // Debounced Git Status refresh (600ms)
-      if (debounceTimers.gitStatus) clearTimeout(debounceTimers.gitStatus);
-      debounceTimers.gitStatus = setTimeout(() => {
-        useGitStore.getState().refreshStatus().catch(() => {});
-        debounceTimers.gitStatus = null;
-      }, 600);
-
       // Non-blocking graph index update
-      useGraphStore.getState().updateNoteContent(noteId, content);
-
-      // Non-blocking AI vector indexing queue
-      if (useAiStore.getState().settings.enabled) {
-        const note = get().notes.find((n) => n.id === noteId);
-        const title = note?.title || extractTitleFromId(noteId);
-        indexingCoordinator.queueNoteUpdate(noteId, title, content);
-      }
+      useGraphStore.getState().updateNoteContent(noteId, content, get().notes.find(n => n.id === noteId)?.title);
     } catch (e) {
-      console.error('Failed to write note:', e);
+      console.error('Failed to refresh note indexes:', e);
     }
   },
 
   createNote: async (title: string, parentPath = ''): Promise<string> => {
     try {
+      await requireSavedDraft();
       await storage.createNoteInFolder(parentPath, title);
       await get().loadVault();
       const rawId = parentPath ? `${parentPath}/${title}` : title;
@@ -406,7 +370,9 @@ export const useNoteStore = create<NoteState>((set, get) => ({
     if (srcRelPath === destPath) return;
 
     try {
+      await requireSavedDraft();
       await storage.moveNode(srcRelPath, destDirRelPath);
+      await useGitStore.getState().renamed?.(srcRelPath,destPath);
 
       const { currentNoteId } = get();
       const cleanSrc = normalizeNoteId(srcRelPath);
@@ -429,7 +395,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
       }
 
       await get().loadVault();
-      useGitStore.getState().createSnapshot(`Taşındı: ${srcRelPath} -> ${destPath}`);
+
     } catch (e) {
       console.error('Failed to move item:', e);
     }
@@ -437,6 +403,8 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
   deleteNode: async (relPath: string) => {
     try {
+      await requireSavedDraft();
+      await useGitStore.getState().protect?.(relPath);
       await syncStorageAdapter.recordTombstone(relPath);
       await storage.deleteNode(relPath);
       useGraphStore.getState().removeNoteFromGraph(relPath);
@@ -449,7 +417,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
       // Clean up vector database chunks for the note or folder
       await indexingCoordinator.deleteFolder(relPath);
       await get().loadVault();
-      useGitStore.getState().createSnapshot(`Silindi: ${relPath}`);
+
     } catch (e) {
       console.error('Failed to delete item:', e);
     }
@@ -457,6 +425,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
   renameNode: async (relPath: string, newName: string) => {
     try {
+      await requireSavedDraft();
       const findNodeInTree = (nodes: FileNode[], path: string): FileNode | null => {
         for (const n of nodes) {
           if (n.relative_path === path) return n;
@@ -482,6 +451,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
       const newPath = parts.length > 0 ? `${parts.join('/')}/${finalName}` : finalName;
 
       await storage.renameNode(relPath, newName);
+      await useGitStore.getState().renamed?.(relPath,newPath);
 
       // Update current active note ID if it was affected
       const currentId = get().currentNoteId;
@@ -495,16 +465,9 @@ export const useNoteStore = create<NoteState>((set, get) => ({
           }
         }
         useGraphStore.getState().removeNoteFromGraph(oldNoteId);
+        void indexingCoordinator.deleteNote(oldNoteId).catch(error => console.warn('Index cleanup failed', error));
         await get().loadVault();
 
-        // Refresh vector index immediately for the renamed note
-        try {
-          const content = await storage.readNote(newNoteId);
-          const newTitle = extractTitleFromId(finalName);
-          await indexingCoordinator.renameNote(oldNoteId, newNoteId, newTitle, content);
-        } catch (err) {
-          console.warn('Failed to re-index renamed note:', err);
-        }
       } else {
         // Folder rename
         const oldFolderId = normalizeNoteId(relPath);
@@ -520,20 +483,9 @@ export const useNoteStore = create<NoteState>((set, get) => ({
         // Clean up old folder in vector index and load reloaded vault
         await indexingCoordinator.deleteFolder(oldFolderId);
         await get().loadVault();
-
-        // Re-index all notes under new folder path
-        const updatedNotes = get().notes.filter((n) => n.id.startsWith(newFolderId + '/'));
-        for (const n of updatedNotes) {
-          try {
-            const content = await storage.readNote(n.id);
-            await indexingCoordinator.indexSingleNote(n.id, n.title, content);
-          } catch (err) {
-            console.warn(`Failed to re-index note ${n.id} in renamed folder:`, err);
-          }
-        }
       }
 
-      useGitStore.getState().createSnapshot(`Yeniden adlandırıldı: ${relPath} -> ${newName}`);
+
     } catch (e) {
       console.error('Failed to rename item:', e);
     }
@@ -541,6 +493,8 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
   clearAllNotes: async () => {
     try {
+      await requireSavedDraft();
+      await useGitStore.getState().protect?.();
       // 1. Delete all top-level files and folders in fileTree
       const topNodes = [...get().fileTree];
       for (const node of topNodes) {
@@ -578,7 +532,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
       // 4. Reload vault and snapshot
       await get().loadVault();
-      useGitStore.getState().createSnapshot('Tüm notlar temizlendi');
+
     } catch (e) {
       console.error('Failed to clear all notes:', e);
       throw e;
@@ -589,7 +543,9 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 // Synchronize noteStore's active note content whenever note:reloaded is fired externally (e.g. sync)
 eventBus.on('note:reloaded', ({ noteId, content }) => {
   const currentId = useNoteStore.getState().currentNoteId;
-  if (currentId && isNoteIdMatch(currentId, noteId)) {
+  if (currentId && isNoteIdMatch(currentId, noteId) && !hasDraft()) {
+    persisted = { id: currentId, text: content };
+    refreshRequest++;
     if (useNoteStore.getState().currentNoteContent !== content) {
       useNoteStore.setState({ currentNoteContent: content });
     }

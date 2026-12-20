@@ -1,6 +1,12 @@
+import { SearchModelPicker } from './SearchModelPicker';
+import { SearchText } from './SearchText';
+import { useGraphStore } from '@/store/graphStore';
+import { useAiStore } from '@/store/aiStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import { requestSearchLine } from '@/hooks/useEditorPosition';
 /**
  * QuickSearchModal.tsx — Spotlight & Raycast style Command Palette and Hybrid Search Modal.
- * Integrates instant 0ms in-memory keyword matching with debounced local ONNX vector search.
+ * Integrates local full-text search with debounced local ONNX vector search.
  */
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
@@ -67,7 +73,10 @@ export const QuickSearchModal: React.FC = () => {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const cache = useGraphStore(s => isSearchModalOpen ? s.noteContentsCache : null);
+  const settings = useAiStore(s => s.settings);
+  const workspace = useWorkspaceStore(s => s.activeWorkspaceId);
+  const [semanticFailed, setSemanticFailed] = useState(false);
 
   const quickCommands = useMemo<CommandActionItem[]>(() => [
     {
@@ -158,7 +167,10 @@ export const QuickSearchModal: React.FC = () => {
       onExecute: async () => {
         const currentNoteId = useNoteStore.getState().currentNoteId;
         const title = currentNoteId?.split('/').pop() || 'Manuel snapshot';
-        await useGitStore.getState().createSnapshot(`Manuel snapshot: ${title}`);
+        if(!await useGitStore.getState().createSnapshot()){
+          showToast(t('snapshotFailed'),{type:'error'});
+          return;
+        }
         setSearchModalOpen(false);
         showToast(t('snapshotCreated', 'Anlık görüntü kaydedildi'), {
           description: title,
@@ -202,13 +214,11 @@ export const QuickSearchModal: React.FC = () => {
     }
   }, [isSearchModalOpen, searchQuery]);
 
-  // Progressive Two-Stage Hybrid Search (0ms instant keyword + 200ms debounced vector search)
+  // Progressive Two-Stage Hybrid Search
   useEffect(() => {
     if (!isSearchModalOpen) return;
 
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
+    setSemanticFailed(false);
 
     const trimmed = inputQuery.trim();
     if (trimmed.startsWith('>')) {
@@ -237,48 +247,23 @@ export const QuickSearchModal: React.FC = () => {
       return;
     }
 
-    // Stage 1: Instant 0ms keyword match
-    const instantHits = hybridSearchService.searchKeywordOnly(trimmed, activeFilter);
-    setResults(instantHits);
-    setSelectedIndex(0);
-
-    // Stage 2: Debounced ONNX vector search (only if query is 3+ chars)
-    if (trimmed.length < 3 || activeFilter === 'tasks' || activeFilter === 'decisions' || activeFilter === 'tags') {
+    const controller = new AbortController();
+    setResults([]);
+    setIsSemanticLoading(false);
+    let previous: SearchMatchItem[] = [];
+    void hybridSearchService.search(trimmed, activeFilter, {}, controller.signal, (hits, loading) => {
+      const prior = previous;
+      setSelectedIndex(i => Math.max(0, hits.findIndex(h => h.id === prior[i]?.id)));
+      previous = hits;
+      setResults(hits);
+      setIsSemanticLoading(loading);
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setSemanticFailed(true);
       setIsSemanticLoading(false);
-      return;
-    }
-
-    const abortController = new AbortController();
-    abortControllerRef.current = abortController;
-
-    const timer = setTimeout(async () => {
-      setIsSemanticLoading(true);
-      try {
-        const { results: searchHits, isSemanticDone } = await hybridSearchService.search(
-          trimmed,
-          activeFilter,
-          abortController.signal
-        );
-        if (!abortController.signal.aborted) {
-          setResults(searchHits);
-          setIsSemanticLoading(!isSemanticDone);
-        }
-      } catch (err: any) {
-        if (err.name !== 'AbortError') {
-          console.error('Search execution failed:', err);
-        }
-      } finally {
-        if (!abortController.signal.aborted) {
-          setIsSemanticLoading(false);
-        }
-      }
-    }, 200);
-
-    return () => {
-      clearTimeout(timer);
-      abortController.abort();
-    };
-  }, [inputQuery, activeFilter, isSearchModalOpen, notes]);
+    });
+    return () => controller.abort();
+  }, [cache, workspace, settings, inputQuery, activeFilter, isSearchModalOpen, notes]);
 
   // Scroll active item into view
   useEffect(() => {
@@ -297,6 +282,7 @@ export const QuickSearchModal: React.FC = () => {
   };
 
   const handleSelectNote = (item: SearchMatchItem) => {
+    requestSearchLine(item);
     selectNote(item.noteId);
     setViewMode('notes');
     navigate(`/notes/${encodeURIComponent(item.noteId)}`);
@@ -393,6 +379,8 @@ export const QuickSearchModal: React.FC = () => {
           </button>
         </div>
 
+        <div className="px-4 py-1 overflow-y-auto shrink-0 max-h-[38vh]"><SearchModelPicker /></div>
+
         {/* 2. Filter Pills Bar */}
         <div className="flex items-center gap-1.5 px-4 py-2 border-b border-gray-100 dark:border-zinc-800/60 bg-gray-50/60 dark:bg-zinc-950/40 overflow-x-auto">
           {filterTabs.map((tab) => (
@@ -454,16 +442,14 @@ export const QuickSearchModal: React.FC = () => {
                 {t('searchNoResults')}
               </p>
               <p className="text-[11px] text-gray-400 max-w-sm mt-1">
-                {t('searchNoResultsDesc')}
+                {t(semanticFailed ? 'semanticFailed' : activeFilter === 'semantic' && !settings.semanticEnabled ? 'semanticDisabled' : 'searchNoResultsDesc')}
               </p>
             </div>
           ) : (
             results.map((item, idx) => {
               const isSelected = idx === selectedIndex;
               const hasSimilarity = typeof item.similarityScore === 'number';
-              const similarityPercent = hasSimilarity
-                ? Math.round(item.similarityScore! * 100)
-                : null;
+
 
               return (
                 <div
@@ -505,7 +491,7 @@ export const QuickSearchModal: React.FC = () => {
                       </div>
 
                       <span className="font-semibold text-xs text-gray-900 dark:text-gray-100 truncate">
-                        {item.title}
+                        <SearchText text={item.title} terms={item.matchedKeywords} />
                       </span>
 
                       {item.heading && (
@@ -518,20 +504,7 @@ export const QuickSearchModal: React.FC = () => {
 
                     {/* Similarity / Match Score Badge */}
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {similarityPercent !== null && (
-                        <span
-                          className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md flex items-center gap-1 ${
-                            similarityPercent >= 80
-                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                              : similarityPercent >= 60
-                              ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400'
-                              : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-gray-400'
-                          }`}
-                        >
-                          <Sparkles size={9} />
-                          %{similarityPercent}
-                        </span>
-                      )}
+                       {hasSimilarity && <span className="text-xs text-purple-500">{t('searchSemanticMatch')}</span>}
 
                       <span className="text-[10px] text-gray-400 font-mono hidden sm:inline truncate max-w-[120px]">
                         {item.path}
@@ -542,7 +515,7 @@ export const QuickSearchModal: React.FC = () => {
                   {/* Snippet */}
                   {item.snippet && (
                     <p className="text-[11px] text-gray-500 dark:text-gray-400 line-clamp-2 pl-8 leading-relaxed">
-                      {item.snippet}
+                      <SearchText text={item.snippet} terms={item.matchedKeywords} semantic={item.matchType === 'semantic'} />
                     </p>
                   )}
 

@@ -1,3 +1,5 @@
+import {useWorkspaceStore} from '@/store/workspaceStore';
+import {BrowserStorage,getActiveStorageProvider} from '@/services/storage';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUiStore } from '@/store/uiStore';
@@ -114,7 +116,7 @@ export const SettingsModal: React.FC = () => {
   const handleSwitchVault = async () => {
     setIsSwitching(true);
     try {
-      await switchVault();
+      if(getActiveStorageProvider() instanceof BrowserStorage)await useWorkspaceStore.getState().createBrowserWorkspace();else await switchVault();
     } finally {
       setIsSwitching(false);
     }

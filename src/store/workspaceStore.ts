@@ -1,3 +1,6 @@
+import { WorkspaceIndexService } from '@/services/workspace/WorkspaceIndexService';
+import { hybridSearchService } from '@/services/search/hybridSearchService';
+import { requireSavedDraft } from '@/store/editorDraft';
 /**
  * workspaceStore.ts — Zustand store for Workspace Management & Cross-Feature Coordination.
  * 
@@ -23,13 +26,15 @@ import {
 import { vectorStore, VectorStore } from '@/services/ai/vectorStore';
 import { indexingCoordinator } from '@/services/ai/indexingCoordinator';
 import { syncStorageAdapter } from '@/services/sync/syncStorageAdapter';
-import { eventBus } from '@/lib/eventBus';
 import { useAiStore } from './aiStore';
-import { useNoteStore } from './noteStore';
+import { invalidateNoteReads, useNoteStore } from './noteStore';
 import { useTaskStore } from './taskStore';
 import { useDecisionStore } from './decisionStore';
 import { useGraphStore } from './graphStore';
-import { useGitStore } from './gitStore';
+import { deleteHistory } from '@/services/backup/history';
+import { dropManifest } from '@/services/backup/backup';
+import { forgetWorkspace } from '@/services/backup/credentials';
+import { settingsKey, useGitStore } from './gitStore';
 
 const COLOR_PALETTE = [
   '#6366f1', // Indigo
@@ -93,6 +98,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       if (target) {
         try {
           await bindWorkspaceStorage(target);
+          useGitStore.getState().bindWorkspace(target.id);
           syncStorageAdapter.resetCache();
         } catch (err) {
           console.warn('[WorkspaceStore] bindWorkspaceStorage on init warning:', err);
@@ -131,11 +137,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     try {
       // 0. Flush any pending note save in the outgoing workspace before rebinding storage
-      eventBus.emit('note:flush-save');
-      await new Promise((r) => setTimeout(r, 30));
+      await requireSavedDraft();
+      await useGitStore.getState().checkpoint();
+      await requireSavedDraft();
+      invalidateNoteReads();
 
+      indexingCoordinator.cancelPendingUpdates();
+      useGraphStore.getState().resetGraph();
       // 1. Bind and activate the storage provider for this workspace & reset sync metadata cache
       await bindWorkspaceStorage(target);
+      useGitStore.getState().bindWorkspace(target.id);
       syncStorageAdapter.resetCache();
 
       // 2. Switch isolated vector database
@@ -150,6 +161,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       await workspaceManager.saveWorkspace(target);
       workspaceManager.setActiveWorkspaceId(workspaceId);
 
+      hybridSearchService.reset();
+      useGraphStore.getState().resetGraph();
       // 4. Clean-slate reset note selection, notes list, tree, tags and URL
       useNoteStore.setState({
         currentNoteId: null,
@@ -175,13 +188,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       // 6. Reload Tasks & Decisions
       await useTaskStore.getState().loadTasks();
       await useDecisionStore.getState().loadDecisions();
-
-      // 7. Reload Graph & Mindmap
-      const currentNotes = useNoteStore.getState().notes;
-      useGraphStore.getState().buildFullGraph(currentNotes);
-
-      // 8. Refresh Git Status
-      useGitStore.getState().refreshStatus().catch(() => {});
 
       // Refresh workspaces order
       const updatedList = await workspaceManager.listWorkspaces();
@@ -272,8 +278,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const wasActive = get().activeWorkspaceId === workspaceId;
     const wasModalOpen = get().isWorkspaceModalOpen;
 
-    // 1. Stop background indexing and close any open IDBDatabase connections so deleteDatabase won't be blocked
-    indexingCoordinator.cancelPendingUpdates();
+    // Stop readers before removing the active workspace's derived data.
+    if (wasActive) {
+      await requireSavedDraft();
+      await useGitStore.getState().checkpoint();
+      useGitStore.getState().bindWorkspace('');
+      hybridSearchService.reset();
+      indexingCoordinator.cancelPendingUpdates();
+    }
     getOrCreateIndexedDbStorage().closeConnection(workspaceId);
     vectorStore.closeConnection(workspaceId);
 
@@ -288,6 +300,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       await IndexedDBStorage.deleteWorkspaceDatabase(workspaceId);
     }
     await VectorStore.deleteWorkspaceDatabase(workspaceId);
+    localStorage.removeItem(settingsKey(workspaceId));
+    await Promise.all([deleteHistory(workspaceId),dropManifest(workspaceId),forgetWorkspace(workspaceId)]);
+    await WorkspaceIndexService.remove(workspaceId).catch(() => {});
 
     // 4. If the deleted workspace was active, switch to the next remaining workspace
     if (wasActive && remaining.length > 0) {
