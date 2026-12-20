@@ -1,3 +1,4 @@
+import { readNoteMetadata } from '@/services/storage/noteMetadata';
 /**
  * vaultIndexer.ts — Incremental metadata caching and concurrency-limited vault indexing.
  *
@@ -9,7 +10,6 @@
 import type { NoteInfo, TaskInfo, DecisionInfo, BacklinkInfo } from '../types';
 import { normalizeNoteId } from '@/utils/pathUtils';
 import {
-  wasm_parse_yaml_frontmatter,
   wasm_parse_tasks_from_content,
   wasm_parse_decisions_from_content,
   wasm_find_backlinks,
@@ -81,9 +81,9 @@ async function getOrIndexNoteMetadata(
   const content = await file.text();
   const noteId = normalizeNoteId(relativePath);
 
-  const parsedYml = wasm_parse_yaml_frontmatter(content);
-  const tags: string[] = parsedYml?.[0]?.tags || [];
-  const note_type: string = parsedYml?.[0]?.type || parsedYml?.[0]?.note_type || '';
+  const fm = readNoteMetadata(content);
+  const tags: string[] = fm?.tags || [];
+  const note_type: string = fm?.type || fm?.note_type || '';
   const tasks: TaskInfo[] = wasm_parse_tasks_from_content(content, noteId) || [];
   const decisions: DecisionInfo[] = wasm_parse_decisions_from_content(content, noteId) || [];
 

@@ -1,3 +1,4 @@
+import { readNoteMetadata } from '@/services/storage/noteMetadata';
 import { WorkspaceIndexService, backlinks as indexedBacklinks, request } from '../workspace/WorkspaceIndexService';
 /**
  * IndexedDBStorage — Offline, Local-First storage provider for Mobile & Unsupported Browsers.
@@ -21,7 +22,6 @@ import { toNoteFilePath, normalizeNoteId, extractTitleFromId, extractFolderFromI
 import { NoteConflict, stampNote } from './checkedWrite';
 import { updateFrontmatterFields } from '@/utils/frontmatter';
 import initWasm, {
-  wasm_parse_yaml_frontmatter,
   wasm_parse_tasks_from_content,
   wasm_parse_decisions_from_content,
   wasm_find_backlinks,
@@ -348,8 +348,7 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
 
       if (r.content) {
         try {
-          const parsed = wasm_parse_yaml_frontmatter(r.content);
-          const fm = parsed?.[0];
+          const fm = readNoteMetadata(r.content);
           if (fm) {
             if (!tags.length && Array.isArray(fm.tags)) {
               tags = fm.tags;
@@ -521,9 +520,9 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
     const finalContent = stampNote(content);
     let tags: string[] = [];
     try {
-      const parsed = wasm_parse_yaml_frontmatter(finalContent);
-      if (parsed?.[0]?.tags && Array.isArray(parsed[0].tags)) {
-        tags = parsed[0].tags;
+      const fm = readNoteMetadata(finalContent);
+      if (Array.isArray(fm?.tags)) {
+        tags = fm.tags;
       }
     } catch {
       // Ignored

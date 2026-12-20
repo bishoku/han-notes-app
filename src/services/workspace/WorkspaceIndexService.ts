@@ -1,8 +1,9 @@
+import { readNoteMetadata } from '@/services/storage/noteMetadata';
 import type { FileNode, NoteInfo, TaskInfo, DecisionInfo, BacklinkInfo } from '../storage/types';
 import type { DbNoteRecord } from '../storage/IndexedDBStorage';
 import { extractTitleFromId, normalizeNoteId } from '@/utils/pathUtils';
 import { sourceVersion } from '../ai/chunker';
-import { wasm_parse_yaml_frontmatter, wasm_parse_tasks_from_content, wasm_parse_decisions_from_content } from '@/wasm/han-core/han_core';
+import { wasm_parse_tasks_from_content, wasm_parse_decisions_from_content } from '@/wasm/han-core/han_core';
 import { buildFileTree, clearFileTextCache } from '../storage/browser/fileOps';
 import { mapConcurrent } from '../storage/browser/vaultIndexer';
 
@@ -24,6 +25,7 @@ interface Snapshot {
   deleted: string[];
 }
 
+const SNAPSHOT_VERSION = 2;
 const DAY = 86400000;
 const nameOf = (key: string) => 'han_workspace_index_' + key;
 const metadata = new WeakMap<NoteInfo, string>();
@@ -32,7 +34,7 @@ export function indexedEntry(note: NoteInfo) { return metadata.has(note) ? note 
 
 export function parseEntry(row: DbNoteRecord, size = row.content.length): IndexEntry {
   const { id, content, path, title, updatedAt } = row;
-  const fm = content.startsWith('---') ? wasm_parse_yaml_frontmatter(content)?.[0] : undefined;
+  const fm = content.startsWith('---') ? readNoteMetadata(content) : undefined;
   const tags = row.tags?.length ? row.tags : Array.isArray(fm?.tags) ? fm.tags : [];
   const entry: IndexEntry = { id, path, title: title || extractTitleFromId(id), tags,
     note_type: fm?.type || fm?.note_type || '', stamp: updatedAt, size, hash: sourceVersion(content) };
@@ -94,7 +96,7 @@ async function openCache(key: string) {
 }
 
 export function validSnapshot(value: Snapshot, now: number, maxAge = DAY) {
-  return value?.version === 1 && Number.isFinite(value.checked) && value.checked <= now &&
+  return value?.version === SNAPSHOT_VERSION && Number.isFinite(value.checked) && value.checked <= now &&
     value.verified <= value.checked && now - value.verified < maxAge &&
     Array.isArray(value.deleted) && Array.isArray(value.entries) &&
     value.entries.every(e => typeof e?.id === 'string' && typeof e.title === 'string' &&
@@ -167,7 +169,7 @@ export class WorkspaceIndexService {
       const now = Date.now();
       // File timestamps can be preserved by external tools. Recheck directory content periodically.
       if (old && !validSnapshot(old, now, 'transaction' in this.source ? Infinity : 7 * DAY)) old = undefined;
-      const state: Snapshot = { version: 1, checked: now, verified: old?.verified ?? now, entries: [], deleted: [] };
+      const state: Snapshot = { version: SNAPSHOT_VERSION, checked: now, verified: old?.verified ?? now, entries: [], deleted: [] };
       const changed = 'transaction' in this.source
         ? await this.fromDatabase(this.source, state, old)
         : await this.fromDirectory(this.source, state, old);
