@@ -4,6 +4,7 @@ import { modeFor } from '@/services/ai/ragService';
 import type { Citation } from '@/services/ai/types';
 import { sourceVersion } from '@/services/ai/chunker';
 import { requestSearchLine } from '@/hooks/useEditorPosition';
+import { useChatScroll } from './useChatScroll';
 import { ResponseActions } from './ResponseActions';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -34,7 +35,7 @@ import {
 import { cn } from '@/lib/utils';
 import { MarkdownMessage } from './MarkdownMessage';
 
-export const ChatDrawer: React.FC = () => {
+export const ChatDrawer: React.FC<{ chatSpace: number }> = ({ chatSpace }) => {
   const { t,i18n } = useTranslation();
   const en = i18n.language === "en";
   const {
@@ -67,7 +68,10 @@ export const ChatDrawer: React.FC = () => {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const open = isChatDrawerOpen && settings.enabled;
+  const scroll = useChatScroll(open);
+  const overlay = chatSpace < (isExpanded ? 680 : 440);
+  const drawerRef = useRef<HTMLElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sessionMenuRef = useRef<HTMLDivElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
@@ -112,17 +116,32 @@ export const ChatDrawer: React.FC = () => {
     });
   }, [activeSession, notes]);
 
-  // Auto-scroll to bottom on new messages / chunks
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [currentMessages, isStreaming]);
+    if (!open) return;
+    const timer = setTimeout(() => textareaRef.current?.focus({ preventScroll: true }), 150);
+    return () => clearTimeout(timer);
+  }, [open]);
 
-  // Focus textarea when drawer opens
-  useEffect(() => {
-    if (isChatDrawerOpen) {
-      setTimeout(() => textareaRef.current?.focus(), 150);
-    }
-  }, [isChatDrawerOpen]);
+  // A software keyboard can shrink the visual viewport without changing dvh.
+  React.useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const drawer = drawerRef.current;
+    if (!overlay || !open || !viewport || !drawer) return;
+    const resize = () => {
+      drawer.style.height = viewport.scale === 1 ? viewport.height + 'px' : '';
+      drawer.style.setProperty('--composer-limit', Math.min(180, viewport.height * 0.18) + 'px');
+      drawer.style.top = viewport.scale === 1 ? viewport.offsetTop + 'px' : '';
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    viewport.addEventListener('scroll', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      viewport.removeEventListener('scroll', resize);
+      drawer.style.height = drawer.style.top = '';
+      drawer.style.removeProperty('--composer-limit');
+    };
+  }, [overlay, open]);
 
   // Auto-resize input textarea to comfortably fit content without early scrolling
   useEffect(() => {
@@ -131,7 +150,7 @@ export const ChatDrawer: React.FC = () => {
     el.style.height = 'auto';
     const newHeight = Math.min(Math.max(el.scrollHeight, 40), 180);
     el.style.height = `${newHeight}px`;
-  }, [input]);
+  }, [input, open]);
 
   // Close menus on outside click
   useEffect(() => {
@@ -148,15 +167,20 @@ export const ChatDrawer: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [sessionMenuOpen, attachMenuOpen]);
 
-  if (!isChatDrawerOpen || !settings.enabled) return null;
+  if (!open) return null;
 
   const handleSend = () => {
     if (!activeSession || !input.trim() || isStreaming) return;
+    scroll.resume();
     sendMessage(input);
     setInput('');
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Escape' && overlay) {
+      setChatDrawerOpen(false);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -173,6 +197,7 @@ export const ChatDrawer: React.FC = () => {
       window.alert(en?'This note has changed.':'Bu notun içeriği değişti.');
       return false;
     });
+    if (overlay) setChatDrawerOpen(false);
     // Let NotesRouteWrapper select the note once, after the URL changes.
     setViewMode('notes');
     navigate('/notes/'+encodeURIComponent(noteId));
@@ -180,6 +205,7 @@ export const ChatDrawer: React.FC = () => {
 
   const handleQuickPrompt = (promptText: string) => {
     if (!activeSession || isStreaming) return;
+    scroll.resume();
     sendMessage(promptText);
   };
 
@@ -203,16 +229,17 @@ export const ChatDrawer: React.FC = () => {
 
   return (
     <>
-      {/* Mobile Backdrop */}
-      <div
-        className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs md:hidden animate-in fade-in duration-200"
-        onClick={() => setChatDrawerOpen(false)}
-      />
+      {overlay && (
+        <div className="fixed inset-0 z-50 bg-black/30" onClick={() => setChatDrawerOpen(false)} />
+      )}
       <aside
+        ref={drawerRef}
+        aria-label={t('aiAssistantTitle')}
+        data-chat={overlay ? 'overlay' : 'docked'}
         className={cn(
-          "h-full flex flex-col bg-white dark:bg-zinc-900 md:bg-white/95 md:dark:bg-zinc-900/95 md:backdrop-blur-xl border-l border-gray-200/80 dark:border-zinc-800/80 shadow-2xl md:shadow-md transition-all duration-200 select-none shrink-0",
-          "fixed inset-0 z-50 md:relative md:inset-auto md:z-20 pt-safe",
-          isExpanded ? "md:w-[680px]" : "w-full md:w-[440px]"
+          "h-full min-h-0 flex flex-col bg-white dark:bg-zinc-900 border-l border-gray-200/80 dark:border-zinc-800/80 select-none shrink-0 pt-safe",
+          overlay ? "fixed top-0 right-0 z-[51] shadow-2xl" : "relative z-20 shadow-md",
+          isExpanded ? "w-full md:w-[680px]" : "w-full md:w-[440px]"
         )}
       >
         {/* Mobile Pull Handle */}
@@ -221,7 +248,7 @@ export const ChatDrawer: React.FC = () => {
         </div>
 
         {/* 1. Header Bar */}
-        <div className="p-3 px-4 border-b border-gray-100 dark:border-zinc-800/80 flex flex-col gap-2.5 bg-gray-50/50 dark:bg-zinc-900/50 shrink-0">
+        <div className="max-h-[48%] overflow-y-auto overscroll-contain p-3 px-4 border-b border-gray-100 dark:border-zinc-800/80 flex flex-col gap-2.5 bg-gray-50/50 dark:bg-zinc-900/50 shrink-0">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="p-2 rounded-xl bg-gradient-to-tr from-mac-accent to-purple-600 text-white shadow-xs">
@@ -240,7 +267,7 @@ export const ChatDrawer: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={handleNewSession}
               className="p-1.5 px-2 rounded-lg bg-mac-accent/10 hover:bg-mac-accent/20 text-mac-accent text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer"
@@ -252,7 +279,7 @@ export const ChatDrawer: React.FC = () => {
 
             <button
               onClick={() => setIsExpanded(!isExpanded)}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              className="hidden md:block p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               title={isExpanded ? t('collapseSidebar') : t('expandSidebar')}
             >
               {isExpanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
@@ -277,9 +304,9 @@ export const ChatDrawer: React.FC = () => {
         </div>
 
         {/* Session Selector & Note Badge Row */}
-        <div className="flex items-center justify-between gap-2 relative">
+        <div className="flex items-center justify-between gap-2">
           {/* Session Switcher Popover Trigger */}
-          <div className="relative flex-1 min-w-0" ref={sessionMenuRef}>
+          <div className="flex-1 min-w-0" ref={sessionMenuRef}>
             <button
               onClick={() => setSessionMenuOpen(!sessionMenuOpen)}
               className="w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 dark:hover:bg-zinc-700/80 text-gray-800 dark:text-gray-200 text-xs font-medium transition-colors text-left truncate cursor-pointer border border-gray-200/50 dark:border-zinc-700/50"
@@ -293,7 +320,7 @@ export const ChatDrawer: React.FC = () => {
 
             {/* Session Dropdown Menu */}
             {sessionMenuOpen && (
-              <div className="absolute top-10 left-0 w-full min-w-[280px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl shadow-2xl p-2 z-50 flex flex-col gap-1 animate-in fade-in zoom-in-95">
+              <div className="absolute top-24 inset-x-3 max-h-[60%] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl shadow-2xl p-2 z-50 flex flex-col gap-1 animate-in fade-in zoom-in-95">
                 <div className="flex items-center justify-between px-2 py-1 text-[10px] font-bold text-gray-400 uppercase tracking-wider">
                   <span>{t('aiSessionHistory')}</span>
                   <button
@@ -433,7 +460,7 @@ export const ChatDrawer: React.FC = () => {
           ))}
 
           {/* Add Note Button & Searchable Popover */}
-          <div className="relative inline-block" ref={attachMenuRef}>
+          <div className="inline-block ml-auto" ref={attachMenuRef}>
             <button
               onClick={() => {
                 setAttachMenuOpen(!attachMenuOpen);
@@ -448,7 +475,7 @@ export const ChatDrawer: React.FC = () => {
 
             {/* Note Picker Popover */}
             {attachMenuOpen && (
-              <div className="absolute top-7 left-0 w-64 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl shadow-2xl p-2 z-50 flex flex-col gap-1.5 animate-in fade-in zoom-in-95">
+              <div className="absolute right-3 top-[35%] max-h-[60%] w-64 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl shadow-2xl p-2 z-50 flex flex-col gap-1.5 animate-in fade-in zoom-in-95">
                 <div className="flex items-center gap-1.5 px-2 py-1 bg-gray-100 dark:bg-zinc-800 rounded-lg border border-gray-200 dark:border-zinc-700 text-xs">
                   <Search size={11} className="text-gray-400 shrink-0" />
                   <input
@@ -491,9 +518,11 @@ export const ChatDrawer: React.FC = () => {
       </div>
 
       {/* 3. Messages List / Body */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-4 text-xs select-text min-w-0">
+      <div ref={scroll.list} onScroll={scroll.onScroll} data-chat-messages
+        className="relative flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain p-4 text-xs select-text">
+        <div ref={scroll.content} className="min-h-full space-y-4">
         {currentMessages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8">
+          <div className="flex flex-col items-center justify-center text-center px-4 py-8">
             <div className="w-12 h-12 rounded-2xl bg-mac-accent/10 text-mac-accent flex items-center justify-center mb-3">
               <Sparkles size={24} />
             </div>
@@ -605,11 +634,17 @@ export const ChatDrawer: React.FC = () => {
             );
           })
         )}
-        <div ref={messagesEndRef} />
+        </div>
       </div>
 
       {/* 4. Input Footer */}
-      <div className="p-3 border-t border-gray-100 dark:border-zinc-800/80 bg-gray-50/50 dark:bg-zinc-900/50 pb-safe">
+      <div className="relative shrink-0 p-3 border-t border-gray-100 dark:border-zinc-800/80 bg-gray-50/50 dark:bg-zinc-900/50 pb-safe">
+        {scroll.paused && (
+          <button type="button" onClick={scroll.resume}
+            className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 rounded-full bg-mac-accent px-3 py-1.5 text-xs text-white shadow-md cursor-pointer">
+            ↓ {en ? 'Jump to latest' : 'Son mesaja git'}
+          </button>
+        )}
         <div className="flex items-end gap-2 bg-white dark:bg-zinc-800 p-2.5 rounded-2xl border border-gray-200/80 dark:border-zinc-700/80 focus-within:ring-2 focus-within:ring-mac-accent/40 focus-within:border-mac-accent transition-all shadow-xs">
           <textarea
             disabled={!activeSession}
@@ -619,7 +654,7 @@ export const ChatDrawer: React.FC = () => {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t('aiInputPlaceholder')}
-            className="w-full resize-none bg-transparent outline-none text-xs text-gray-900 dark:text-gray-100 placeholder-gray-400 min-h-[38px] max-h-48 py-1.5 px-1 leading-relaxed custom-scrollbar"
+            className="w-full resize-none bg-transparent outline-none text-xs text-gray-900 dark:text-gray-100 placeholder-gray-400 min-h-[38px] max-h-[var(--composer-limit,min(18dvh,180px))] py-1.5 px-1 leading-relaxed custom-scrollbar"
           />
 
           {isStreaming ? (
@@ -641,7 +676,7 @@ export const ChatDrawer: React.FC = () => {
             </button>
           )}
         </div>
-        <div className="flex items-center justify-between text-[9px] text-gray-400 mt-1.5 px-1">
+        <div className="flex [@media(max-height:480px)]:hidden items-center justify-between text-[9px] text-gray-400 mt-1.5 px-1">
           <span>{t('aiInputHint')}</span>
           <span>{settings.provider}</span>
         </div>

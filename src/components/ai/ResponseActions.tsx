@@ -68,7 +68,7 @@ function Action({ icon, label, busy, success, failure, run }: ActionProps) {
 export function ResponseActions({ noteId, content }: { noteId: string | null; content: string }) {
   const { t } = useTranslation();
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-gray-200/50 pt-2 dark:border-zinc-700/50">
+    <div className="relative mt-2 flex flex-wrap items-center gap-1.5 border-t border-gray-200/50 pt-2 dark:border-zinc-700/50">
       {noteId && (
         <Action
           icon={Plus}

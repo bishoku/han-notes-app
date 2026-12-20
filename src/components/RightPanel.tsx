@@ -34,7 +34,7 @@ interface OutlineHeading {
   line: number;
 }
 
-export const RightPanel: React.FC = () => {
+export const RightPanel: React.FC<{ dockWidth: number }> = ({ dockWidth }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
 
@@ -128,12 +128,17 @@ export const RightPanel: React.FC = () => {
 
   return (
     <>
-      {/* Mobile Drawer Backdrop */}
-      <div
-        className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs md:hidden animate-in fade-in duration-200"
-        onClick={() => toggleRightPanel()}
-      />
-      <aside className="fixed inset-y-0 right-0 z-50 w-[85%] max-w-[340px] md:relative md:inset-auto md:z-auto md:w-[25%] md:min-w-[250px] h-full bg-mac-sidebarLight dark:bg-mac-sidebarDark border-l border-mac-borderLight dark:border-mac-borderDark flex flex-col transition-all duration-200 ease-mac-ease shadow-2xl md:shadow-none animate-in slide-in-from-right duration-200 pt-safe pb-safe">
+      {!dockWidth && (
+        <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs" onClick={toggleRightPanel} />
+      )}
+      <aside
+        data-details
+        style={dockWidth ? { width: dockWidth } : undefined}
+        className={cn(
+          'h-full shrink-0 bg-mac-sidebarLight dark:bg-mac-sidebarDark border-l border-mac-borderLight dark:border-mac-borderDark flex flex-col pt-safe pb-safe',
+          dockWidth ? 'relative' : 'fixed inset-y-0 right-0 z-50 w-[85%] max-w-[340px] shadow-2xl',
+        )}
+      >
         {/* Tabs */}
         <div className="h-11 min-h-[44px] flex items-center px-2.5 border-b border-mac-borderLight dark:border-mac-borderDark gap-1.5 shrink-0">
           <div className="flex-1 flex items-center bg-gray-100/90 dark:bg-zinc-800/90 p-0.5 rounded-lg border border-gray-200/80 dark:border-zinc-700/80 select-none">
@@ -172,7 +177,8 @@ export const RightPanel: React.FC = () => {
           </div>
           <button
             onClick={toggleRightPanel}
-            className="md:hidden p-1.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 rounded-md cursor-pointer"
+            hidden={!!dockWidth}
+            className="p-1.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 rounded-md cursor-pointer"
             title={t('close')}
           >
             <X size={16} />

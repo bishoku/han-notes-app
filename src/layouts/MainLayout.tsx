@@ -1,3 +1,5 @@
+import { panelLayout } from './panelLayout';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { useDraftLifecycle } from '@/hooks/useDraftLifecycle';
 import React, { useEffect, useState, Suspense } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -56,7 +58,8 @@ export const MainLayout: React.FC = () => {
   const initPreferences = useUiStore(s => s.initPreferences);
   const setSearchModalOpen = useUiStore(s => s.setSearchModalOpen);
   const loadVault = useNoteStore(s => s.loadVault);
-  const { initAiStore, epoch, currentSessionId, workspaceId } = useAiStore();
+  const initAiStore = useAiStore(s => s.initAiStore);
+  const workspaceId = useAiStore(s => s.workspaceId);
   const chatNote = useNoteStore(s => s.currentNoteId);
   useEffect(() => {
     if (workspaceId) useAiStore.getState().syncActiveNoteSession(chatNote);
@@ -247,7 +250,7 @@ export const MainLayout: React.FC = () => {
   if (startup !== 'ready') {
     const waiting = startup === 'loading';
     return (
-      <div className="flex h-[100dvh] items-center justify-center bg-mac-mainLight dark:bg-mac-mainDark">
+      <div className="flex h-full items-center justify-center bg-mac-mainLight dark:bg-mac-mainDark">
         <div role="status" className="max-w-md p-6 text-center text-gray-700 dark:text-gray-200">
           <div className={waiting ? 'text-4xl mb-3 animate-pulse' : 'text-4xl mb-3'}>📝</div>
           <p className="text-sm font-medium">
@@ -269,19 +272,11 @@ export const MainLayout: React.FC = () => {
 
   // ── Main App Layout with Outlet and Bottom AppStatusBar ──
   return (
-    <div className="flex flex-col h-full h-[100dvh] max-h-[100dvh] w-full overflow-hidden antialiased text-gray-900 dark:text-gray-100 bg-mac-mainLight dark:bg-mac-mainDark selection:bg-mac-accent/30 print:h-auto print:overflow-visible print:bg-white print:block">
+    <div className="flex flex-col h-full min-h-0 w-full overflow-clip antialiased text-gray-900 dark:text-gray-100 bg-mac-mainLight dark:bg-mac-mainDark selection:bg-mac-accent/30 print:h-auto print:overflow-visible print:bg-white print:block">
       {/* Workspace Body: Sidebar + Dynamic Route Outlet + RightPanel + ChatDrawer */}
-      <div className="flex-1 flex min-h-0 w-full overflow-hidden print:h-auto print:overflow-visible print:block">
+      <div data-workspace className="flex-1 flex min-h-0 w-full overflow-clip print:h-auto print:overflow-visible print:block">
         <Sidebar />
-        <div className="flex-1 flex min-w-0 h-full overflow-hidden relative print:h-auto print:overflow-visible print:static print:block">
-          <ErrorBoundary>
-            <Outlet />
-          </ErrorBoundary>
-        </div>
-        {isNotesRoute && rightPanelOpen && <RightPanel />}
-        <Suspense fallback={null}>
-          <ChatDrawer key={JSON.stringify([epoch, currentSessionId])} />
-        </Suspense>
+        <WorkspacePanels showDetails={isNotesRoute && rightPanelOpen} />
       </div>
 
       {/* Global Bottom Status Bar (VS Code style) */}
@@ -306,3 +301,34 @@ export const MainLayout: React.FC = () => {
     </div>
   );
 };
+
+function WorkspacePanels({ showDetails }: { showDetails: boolean }) {
+  const epoch = useAiStore(s => s.epoch);
+  const currentSessionId = useAiStore(s => s.currentSessionId);
+  const mobile = useIsMobile();
+  const slot = React.useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  React.useLayoutEffect(() => {
+    const el = slot.current!;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const { dockedDetails, chatSpace } = panelLayout(width, mobile, showDetails);
+
+  return (
+    <div ref={slot} className="flex flex-1 min-w-0 min-h-0 print:block">
+      <div data-editor-pane className="flex-1 flex min-w-0 h-full overflow-clip relative print:h-auto print:overflow-visible print:static print:block">
+        <ErrorBoundary>
+          <Outlet />
+        </ErrorBoundary>
+      </div>
+      {showDetails && <RightPanel dockWidth={dockedDetails} />}
+      <Suspense fallback={null}>
+        <ChatDrawer chatSpace={chatSpace} key={JSON.stringify([epoch, currentSessionId])} />
+      </Suspense>
+    </div>
+  );
+}

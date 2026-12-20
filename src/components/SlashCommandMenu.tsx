@@ -1,3 +1,4 @@
+import { revealListItem } from '@/utils/revealListItem';
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { ChevronRight, ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -56,7 +57,7 @@ export const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
     if (!menu) return;
     const selected = menu.querySelector(`[data-index="${selectedIndex}"]`) as HTMLElement;
     if (selected) {
-      selected.scrollIntoView({ block: 'nearest' });
+      revealListItem(menu, selected);
     }
   }, [selectedIndex]);
 
@@ -153,7 +154,6 @@ export const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
 
   return (
     <div
-      ref={menuRef}
       className="w-72 bg-white/98 dark:bg-zinc-900/98 backdrop-blur-xl border border-gray-200/70 dark:border-zinc-700/70 rounded-xl shadow-2xl p-1 flex flex-col select-none"
       style={menuStyle}
       onMouseDown={(e) => e.preventDefault()}
@@ -177,7 +177,7 @@ export const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
       </div>
 
       {/* Command List */}
-      <div className="flex flex-col max-h-[280px] overflow-y-auto">
+      <div ref={menuRef} className="flex flex-col max-h-[280px] overflow-y-auto overscroll-contain">
         {displayCommands.length === 0 ? (
           <div className="px-3 py-4 text-xs text-gray-400 text-center italic">
             {t('noResultsFound')}

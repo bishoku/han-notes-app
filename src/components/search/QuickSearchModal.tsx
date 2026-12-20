@@ -1,3 +1,4 @@
+import { revealListItem } from '@/utils/revealListItem';
 import { SearchModelPicker } from './SearchModelPicker';
 import { SearchText } from './SearchText';
 import { useGraphStore } from '@/store/graphStore';
@@ -270,7 +271,7 @@ export const QuickSearchModal: React.FC = () => {
     if (listRef.current && results.length > 0) {
       const activeEl = listRef.current.children[selectedIndex] as HTMLElement;
       if (activeEl) {
-        activeEl.scrollIntoView({ block: 'nearest' });
+        revealListItem(listRef.current, activeEl);
       }
     }
   }, [selectedIndex, results]);

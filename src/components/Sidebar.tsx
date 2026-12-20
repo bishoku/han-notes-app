@@ -190,7 +190,7 @@ export const Sidebar: React.FC = () => {
       )}
       <aside
         className={cn(
-          "h-full bg-mac-sidebarLight dark:bg-mac-sidebarDark border-r border-mac-borderLight dark:border-mac-borderDark flex flex-col transition-all duration-200 ease-mac-ease select-none shrink-0",
+          "h-full min-h-0 [@media(max-height:480px)]:overflow-y-auto bg-mac-sidebarLight dark:bg-mac-sidebarDark border-r border-mac-borderLight dark:border-mac-borderDark flex flex-col transition-all duration-200 ease-mac-ease select-none shrink-0",
           isMobile
             ? "fixed inset-y-0 left-0 z-50 w-[85%] max-w-[320px] shadow-2xl animate-in slide-in-from-left duration-200 pt-safe pb-safe"
             : "w-[20%] min-w-[220px] relative"
@@ -217,7 +217,7 @@ export const Sidebar: React.FC = () => {
           setRootContextMenu({ x: e.clientX, y: e.clientY });
         }}
         className={cn(
-          'flex-1 overflow-y-auto px-2 pb-4 transition-colors rounded-lg mx-2 min-h-[200px]',
+          'flex-1 overflow-y-auto px-2 pb-4 transition-colors rounded-lg mx-2 min-h-20 overscroll-contain',
           isRootDragOver && 'bg-mac-accent/10 border-2 border-dashed border-mac-accent'
         )}
       >
