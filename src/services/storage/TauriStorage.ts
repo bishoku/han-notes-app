@@ -51,8 +51,8 @@ export class TauriStorage implements IStorageService {
     await invoke('write_note', { id, content });
   }
 
-  async createNoteInFolder(parentPath: string, title: string): Promise<void> {
-    await invoke('create_note_in_folder', { parentPath, title });
+  async createNoteInFolder(parentPath: string, title: string, initialContent?: string): Promise<void> {
+    await invoke('create_note_in_folder', { parentPath, title, initialContent });
   }
 
   async createFolder(parentPath: string, folderName: string): Promise<void> {

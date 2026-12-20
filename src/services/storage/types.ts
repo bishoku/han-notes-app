@@ -97,7 +97,7 @@ export interface IStorageService {
   /** Compare the opened version and return the exact persisted text. */
   writeChecked?(id: string, content: string, expected?: string): Promise<string>;
   writeNote(id: string, content: string): Promise<void>;
-  createNoteInFolder(parentPath: string, title: string): Promise<void>;
+  createNoteInFolder(parentPath: string, title: string, initialContent?: string): Promise<void>;
   createFolder(parentPath: string, folderName: string): Promise<void>;
   moveNode(srcRelPath: string, destDirRelPath: string): Promise<void>;
   deleteNode(relativePath: string): Promise<void>;

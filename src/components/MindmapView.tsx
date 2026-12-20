@@ -397,6 +397,7 @@ export const MindmapView: React.FC = () => {
         const targetNode = useGraphStore.getState().nodes.find((n) => n.id === id);
         if (targetNode?.isGhost) {
           createNote(targetNode.title).then((newId) => {
+          if (!newId) return;
             setViewMode('notes');
             navigate(`/notes/${encodeURIComponent(newId)}`);
           });

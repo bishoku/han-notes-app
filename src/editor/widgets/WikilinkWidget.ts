@@ -78,6 +78,7 @@ export class WikilinkWidget extends WidgetType {
         window.location.hash = `/notes/${encodeURIComponent(targetNote.id)}`;
       } else {
         createNote(cleanTitle).then((newId) => {
+          if (!newId) return;
           window.location.hash = `/notes/${encodeURIComponent(newId)}`;
         });
       }

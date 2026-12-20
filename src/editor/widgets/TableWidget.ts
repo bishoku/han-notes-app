@@ -304,6 +304,7 @@ export class TableWidget extends WidgetType {
               handleHeadingScroll(targetNote.id);
             } else {
               createNote(cleanTitle).then((newId) => {
+          if (!newId) return;
                 selectNote(newId);
                 window.location.hash = `/notes/${encodeURIComponent(newId)}`;
               });

@@ -1,3 +1,4 @@
+import { useChanged } from '@/hooks/useDialogDraft';
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Calendar, User, Tag, AlertCircle, Percent, CheckSquare, AlignLeft } from 'lucide-react';
@@ -53,8 +54,8 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({ task, onSave, onCl
     loadTaskRegistry();
   }, [loadTaskRegistry]);
 
+  const dirty = useChanged([content, completed, description, startDate, endDate, priority, assignees, progress, tags, relatedNotes]);
   const handleSubmit = async () => {
-    if (!content.trim()) return;
     await onSave({
       noteId: task.noteId,
       lineNumber: task.lineNumber,
@@ -74,6 +75,9 @@ export const TaskEditModal: React.FC<TaskEditModalProps> = ({ task, onSave, onCl
 
   return (
     <EditModal
+      dirty={dirty}
+      source={task}
+      kind="task"
       icon={<CheckSquare size={18} className="text-mac-accent" />}
       title={t('editTaskDetails')}
       accentClass="bg-mac-accent hover:bg-blue-600"

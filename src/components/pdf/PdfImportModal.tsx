@@ -1,3 +1,4 @@
+import { useDialogDraft } from '@/hooks/useDialogDraft';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -14,7 +15,8 @@ import {
   Check,
 } from 'lucide-react';
 import { parsePdfDocument, type ParsedPdfResult } from '@/services/pdf/pdfParser';
-import { storage } from '@/services/storage';
+import { getActiveStorageProvider } from '@/services/storage';
+import { requireSavedDraft } from '@/store/editorDraft';
 import { useNoteStore } from '@/store/noteStore';
 import { useUiStore } from '@/store/uiStore';
 import { useAiStore } from '@/store/aiStore';
@@ -51,6 +53,8 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
   const [statusMessage, setStatusMessage] = useState<string>('');
 
   // Target Folder Selection State
+  const [provider] = useState(getActiveStorageProvider);
+  const attachmentId = React.useRef(crypto.randomUUID());
   const [selectedFolder, setSelectedFolder] = useState<string>('');
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -125,6 +129,10 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
     };
   }, [isOpen, fileData]);
 
+  const guard = useDialogDraft({
+    open: isOpen && !!fileData, dirty: !!newFolderName, busy: isProcessing,
+    close: onClose, escape: isCreatingFolder && !newFolderName ? () => setIsCreatingFolder(false) : undefined,
+  });
   if (!isOpen || !fileData) return null;
 
   const fileName = fileData.file.name;
@@ -134,7 +142,8 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
   const saveOriginalPdf = async (noteTitle: string): Promise<string> => {
     const fakeNoteId = selectedFolder ? `${selectedFolder}/${noteTitle}.md` : `${noteTitle}.md`;
     const buffer = await fileData.file.arrayBuffer();
-    return await storage.saveImageBytes(fakeNoteId, fileName, new Uint8Array(buffer));
+    if (getActiveStorageProvider() !== provider) throw new Error(t('draftSaveError'));
+    return await provider.saveImageBytes(fakeNoteId, attachmentId.current + '-' + fileName, new Uint8Array(buffer));
   };
 
   // Helper: Sanitize title for note filename
@@ -153,9 +162,18 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
       setSelectedFolder(newPath);
       setIsCreatingFolder(false);
       setNewFolderName('');
-    } catch (err) {
-      console.error('Failed to create folder:', err);
+    } catch {
+      setParseError(t('draftSaveError'));
     }
+  };
+
+  // Create the final note in one operation. Never write through an assumed ID.
+  const createImportedNote = async (title: string, content: string) => {
+    await requireSavedDraft();
+    if (getActiveStorageProvider() !== provider) throw new Error(t('draftSaveError'));
+    await provider.createNoteInFolder(selectedFolder, title, content);
+    if (getActiveStorageProvider() !== provider) throw new Error(t('draftSaveError'));
+    return (selectedFolder ? selectedFolder + '/' : '') + title.replace(/\.md$/, '');
   };
 
   // Helper: Open the newly created note and navigate automatically
@@ -193,8 +211,7 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
         parsedResult.structuredMarkdown,
       ].join('\n');
 
-      const noteId = await useNoteStore.getState().createNote(title, selectedFolder);
-      await storage.writeNote(noteId, content);
+      const noteId = await createImportedNote(title, content);
       await openCreatedNote(noteId);
     } catch (err: any) {
       console.error('Failed to create structured note:', err);
@@ -238,8 +255,7 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
         pagesContent,
       ].join('\n');
 
-      const noteId = await useNoteStore.getState().createNote(title, selectedFolder);
-      await storage.writeNote(noteId, content);
+      const noteId = await createImportedNote(title, content);
       await openCreatedNote(noteId);
     } catch (err: any) {
       console.error('Failed to create OCR note:', err);
@@ -283,8 +299,7 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
         `- `,
       ].join('\n');
 
-      const noteId = await useNoteStore.getState().createNote(title, selectedFolder);
-      await storage.writeNote(noteId, content);
+      const noteId = await createImportedNote(title, content);
       useUiStore.getState().openPdfSplitReader(relPdfPath, 1);
       await openCreatedNote(noteId);
     } catch (err: any) {
@@ -413,8 +428,7 @@ ${sampleText}`;
             ].join('\n'),
       ].join('\n');
 
-      const noteId = await useNoteStore.getState().createNote(title, selectedFolder);
-      await storage.writeNote(noteId, content);
+      const noteId = await createImportedNote(title, content);
       await openCreatedNote(noteId);
     } catch (err: any) {
       console.error('Failed to create AI synthesis note:', err);
@@ -426,7 +440,8 @@ ${sampleText}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-xl bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col select-none">
+      {guard.feedback}
+      <div ref={guard.root} role="dialog" aria-label={t('pdfImportWizard')} aria-modal="true" className="w-full max-w-xl bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col select-none">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200/80 dark:border-zinc-800/80 bg-gray-50/50 dark:bg-zinc-900/50">
           <div className="flex items-center gap-2.5">
@@ -444,7 +459,7 @@ ${sampleText}`;
           </div>
 
           <button
-            onClick={onClose}
+            onClick={guard.requestClose}
             disabled={isProcessing}
             className="w-7 h-7 flex items-center justify-center text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-40"
           >
@@ -526,10 +541,7 @@ ${sampleText}`;
                 onChange={(e) => setNewFolderName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleCreateFolder();
-                  if (e.key === 'Escape') {
-                    setIsCreatingFolder(false);
-                    setNewFolderName('');
-                  }
+
                 }}
                 className="px-2 py-1 text-xs bg-white dark:bg-zinc-900 border border-purple-500 rounded-md text-gray-800 dark:text-gray-200 focus:outline-none w-36"
               />
@@ -544,6 +556,7 @@ ${sampleText}`;
               <button
                 type="button"
                 onClick={() => {
+                  if (newFolderName && !window.confirm(t('draftWarning'))) return;
                   setIsCreatingFolder(false);
                   setNewFolderName('');
                 }}
@@ -569,7 +582,7 @@ ${sampleText}`;
           {/* Card 1: Araştırma Notu */}
           <button
             onClick={handleStructuredMarkdown}
-            disabled={isAnalyzing || isProcessing || !parsedResult}
+            disabled={isAnalyzing || isProcessing || !!newFolderName || !parsedResult}
             className="w-full p-3.5 rounded-xl border border-gray-200 dark:border-zinc-800 hover:border-purple-500 dark:hover:border-purple-500/80 bg-white dark:bg-zinc-900 hover:bg-purple-500/5 dark:hover:bg-purple-500/5 transition-all text-left group cursor-pointer disabled:opacity-50 disabled:pointer-events-none flex items-start gap-3.5"
           >
             <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 mt-0.5 group-hover:scale-105 transition-transform">
@@ -593,7 +606,7 @@ ${sampleText}`;
           {/* Card 2: Yerel OCR Taraması */}
           <button
             onClick={handleOcrExtraction}
-            disabled={isAnalyzing || isProcessing || !parsedResult}
+            disabled={isAnalyzing || isProcessing || !!newFolderName || !parsedResult}
             className="w-full p-3.5 rounded-xl border border-gray-200 dark:border-zinc-800 hover:border-amber-500 dark:hover:border-amber-500/80 bg-white dark:bg-zinc-900 hover:bg-amber-500/5 dark:hover:bg-amber-500/5 transition-all text-left group cursor-pointer disabled:opacity-50 disabled:pointer-events-none flex items-start gap-3.5"
           >
             <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5 group-hover:scale-105 transition-transform">
@@ -619,7 +632,7 @@ ${sampleText}`;
           {/* Card 3: Okuyucu & Alıntı Şablonu */}
           <button
             onClick={handleReaderExcerpt}
-            disabled={isAnalyzing || isProcessing || !parsedResult}
+            disabled={isAnalyzing || isProcessing || !!newFolderName || !parsedResult}
             className="w-full p-3.5 rounded-xl border border-gray-200 dark:border-zinc-800 hover:border-emerald-500 dark:hover:border-emerald-500/80 bg-white dark:bg-zinc-900 hover:bg-emerald-500/5 dark:hover:bg-emerald-500/5 transition-all text-left group cursor-pointer disabled:opacity-50 disabled:pointer-events-none flex items-start gap-3.5"
           >
             <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5 group-hover:scale-105 transition-transform">
@@ -638,7 +651,7 @@ ${sampleText}`;
           {/* Card 4: AI Sentezi & Literatür Özeti */}
           <button
             onClick={handleAiSynthesis}
-            disabled={isAnalyzing || isProcessing || !parsedResult}
+            disabled={isAnalyzing || isProcessing || !!newFolderName || !parsedResult}
             className="w-full p-3.5 rounded-xl border border-gray-200 dark:border-zinc-800 hover:border-purple-500 dark:hover:border-purple-500/80 bg-white dark:bg-zinc-900 hover:bg-purple-500/5 dark:hover:bg-purple-500/5 transition-all text-left group cursor-pointer disabled:opacity-50 disabled:pointer-events-none flex items-start gap-3.5"
           >
             <div className="w-8 h-8 rounded-lg bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0 mt-0.5 group-hover:scale-105 transition-transform">
@@ -669,7 +682,7 @@ ${sampleText}`;
           )}
 
           <button
-            onClick={onClose}
+            onClick={guard.requestClose}
             disabled={isProcessing}
             className="px-3.5 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 text-xs font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
           >

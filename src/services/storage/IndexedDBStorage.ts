@@ -511,7 +511,7 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
     await this.writeChecked(id, content);
   }
 
-  async writeChecked(id: string, content: string, expected?: string): Promise<string> {
+  async writeChecked(id: string, content: string, expected?: string, createOnly = false): Promise<string> {
     await ensureWasmLoaded();
     const cleanId = normalizeNoteId(id);
     const filePath = toNoteFilePath(cleanId);
@@ -553,13 +553,13 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
       let conflict = false;
       tx.oncomplete = () => resolve(finalContent);
       tx.onabort = () => reject(conflict ? new NoteConflict() : tx.error ?? new Error('Note transaction aborted'));
-      if (expected === undefined) {
+      if (!createOnly && expected === undefined) {
         store.put(record);
       } else {
         // Same readwrite transaction serializes concurrent tabs, including deletes.
         const read = store.get(cleanId);
         read.onsuccess = () => {
-          if (read.result?.deleted || read.result?.content !== expected) {
+          if (createOnly ? !!read.result : read.result?.deleted || read.result?.content !== expected) {
             conflict = true;
             tx.abort();
           } else {
@@ -570,12 +570,12 @@ Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkroniz
     });
   }
 
-  async createNoteInFolder(parentPath: string, title: string): Promise<void> {
+  async createNoteInFolder(parentPath: string, title: string, initialContent?: string): Promise<void> {
     const cleanTitle = title.replace(/\.md$/, '');
     const id = parentPath ? `${parentPath}/${cleanTitle}` : cleanTitle;
     const now = new Date().toISOString();
     const frontmatter = `---\ncreated_at: ${now}\nupdated_at: ${now}\ntags: []\n---\n\n`;
-    await this.writeNote(id, `${frontmatter}# ${cleanTitle}\n\n`);
+    await this.writeChecked(id, initialContent ?? `${frontmatter}# ${cleanTitle}\n\n`, undefined, true);
   }
 
   async createFolder(parentPath: string, folderName: string): Promise<void> {

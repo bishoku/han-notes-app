@@ -288,7 +288,7 @@ fn create_folder(app: AppHandle, parent_path: String, folder_name: String) -> Re
 }
 
 #[tauri::command]
-fn create_note_in_folder(app: AppHandle, parent_path: String, title: String) -> Result<(), String> {
+fn create_note_in_folder(app: AppHandle, parent_path: String, title: String, initial_content: Option<String>) -> Result<(), String> {
     let vault_dir = get_vault_path(&app)?;
     let filename = if title.ends_with(".md") { title.clone() } else { format!("{}.md", title) };
     let rel = if parent_path.is_empty() {
@@ -305,8 +305,11 @@ fn create_note_in_folder(app: AppHandle, parent_path: String, title: String) -> 
     }
 
     let note_title = target_path.file_stem().and_then(|s| s.to_str()).unwrap_or(&title);
-    let initial_content = format!("# {}\n", note_title);
-    fs::write(target_path, initial_content).map_err(|e| e.to_string())
+    let content = initial_content.unwrap_or_else(|| format!("# {}\n", note_title));
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(target_path)
+        .map_err(|e| e.to_string())?;
+    file.write_all(content.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

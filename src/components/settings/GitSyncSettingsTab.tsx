@@ -12,12 +12,12 @@ import { listVersions, maintain } from '@/services/backup/history';
 import { normalizeNoteId } from '@/utils/pathUtils';
 import type { GitSyncSettings } from '@/services/git';
 
-export function GitSyncSettingsTab() {
+export function GitSyncSettingsTab({onPending}: {onPending: (state: {dirty:boolean; busy:boolean}) => void}) {
   const ws = useGitStore((s) => s.workspace);
-  return <Panel key={ws} />;
+  return <Panel key={ws} onPending={onPending} />;
 }
 
-function Panel() {
+function Panel({onPending}: {onPending: (state: {dirty:boolean; busy:boolean}) => void}) {
   const { t } = useTranslation();
   const {
     workspace,
@@ -41,7 +41,11 @@ function Panel() {
   const provider = getActiveStorageProvider();
   const folder = provider instanceof BrowserStorage;
   const remote = draft.mode !== 'local';
-  const changed = draft !== settings || !!token;
+  const changed = JSON.stringify(draft) !== JSON.stringify(settings) || !!token;
+  useEffect(() => {
+    onPending({dirty: changed, busy});
+    return () => onPending({dirty:false,busy:false});
+  }, [changed, busy, onPending]);
   const disabled = busy || isSyncing || !workspace;
   useEffect(() => {
     set(settings);
@@ -208,7 +212,7 @@ function Panel() {
                   <button
                     className="block truncate max-w-full"
                     type="button"
-                    key={id}
+                    key={id} disabled={changed || busy}
                     onClick={() => {
                       useUiStore.getState().setSettingsModalOpen(false);
                       void openHistoryDrawer(id);

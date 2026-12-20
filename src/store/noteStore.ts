@@ -88,7 +88,7 @@ interface NoteState {
   updateNote: (content: string, targetNoteId?: string) => Promise<void>;
   createNote: (title: string, parentPath?: string) => Promise<string>;
   createFolder: (folderName: string, parentPath?: string) => Promise<void>;
-  moveNode: (srcRelPath: string, destDirRelPath: string) => Promise<void>;
+  moveNode: (srcRelPath: string, destDirRelPath: string, reportFailure?: boolean) => Promise<void>;
   deleteNode: (relPath: string) => Promise<void>;
   renameNode: (relPath: string, newName: string) => Promise<void>;
   loadBacklinks: (id?: string) => Promise<void>;
@@ -99,6 +99,18 @@ interface NoteState {
   /** Permanently deletes all notes and folders in the vault. */
   clearAllNotes: () => Promise<void>;
 }
+
+const findNodeInTree = (nodes: FileNode[], path: string): FileNode | null => {
+  for (const n of nodes) {
+    if (n.relative_path === path) return n;
+    if (n.children && n.children.length > 0) {
+      const found = findNodeInTree(n.children, path);
+      if (found) return found;
+    }
+  }
+  return null;
+};
+
 
 export const useNoteStore = create<NoteState>((set, get) => ({
   notes: [],
@@ -354,28 +366,25 @@ export const useNoteStore = create<NoteState>((set, get) => ({
       return newId;
     } catch (e) {
       console.error('Failed to create note:', e);
-      const rawId = parentPath ? `${parentPath}/${title}` : title;
-      return normalizeNoteId(rawId);
+      return '';
     }
   },
 
   createFolder: async (folderName: string, parentPath = '') => {
-    try {
-      await storage.createFolder(parentPath, folderName);
-      await get().loadVaultTree();
-      set({ activeFolderPath: parentPath ? `${parentPath}/${folderName}` : folderName });
-    } catch (e) {
-      console.error('Failed to create folder:', e);
-    }
+    await storage.createFolder(parentPath, folderName);
+    await get().loadVaultTree();
+    set({ activeFolderPath: parentPath ? `${parentPath}/${folderName}` : folderName });
+
   },
 
-  moveNode: async (srcRelPath: string, destDirRelPath: string) => {
+  moveNode: async (srcRelPath: string, destDirRelPath: string, reportFailure = false) => {
     const fileName = srcRelPath.split('/').pop() ?? srcRelPath;
     const destPath = destDirRelPath ? `${destDirRelPath}/${fileName}` : fileName;
     if (srcRelPath === destPath) return;
 
     try {
       await requireSavedDraft();
+      if (findNodeInTree(get().fileTree, destPath)) throw new Error('Destination exists');
       await storage.moveNode(srcRelPath, destDirRelPath);
       await useGitStore.getState().renamed?.(srcRelPath,destPath);
 
@@ -402,6 +411,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
       await get().loadVault();
 
     } catch (e) {
+      if (reportFailure) throw e;
       console.error('Failed to move item:', e);
     }
   },
@@ -429,71 +439,59 @@ export const useNoteStore = create<NoteState>((set, get) => ({
   },
 
   renameNode: async (relPath: string, newName: string) => {
-    try {
-      await requireSavedDraft();
-      const findNodeInTree = (nodes: FileNode[], path: string): FileNode | null => {
-        for (const n of nodes) {
-          if (n.relative_path === path) return n;
-          if (n.children && n.children.length > 0) {
-            const found = findNodeInTree(n.children, path);
-            if (found) return found;
-          }
+    await requireSavedDraft();
+    const foundNode = findNodeInTree(get().fileTree, relPath);
+    const isFile = foundNode
+      ? !foundNode.is_dir
+      : (relPath.endsWith('.md') || get().notes.some((n) => n.id === relPath || n.id === normalizeNoteId(relPath)));
+
+    const parts = relPath.split('/').filter(Boolean);
+    parts.pop();
+
+    const finalName = isFile
+      ? (newName.endsWith('.md') ? newName : `${newName}.md`)
+      : newName.replace(/\.md$/, '').trim();
+    const newPath = parts.length > 0 ? `${parts.join('/')}/${finalName}` : finalName;
+
+    if (newPath === relPath) return;
+    if (findNodeInTree(get().fileTree, newPath)) throw new Error('Duplicate name');
+    await storage.renameNode(relPath, newName);
+    await useGitStore.getState().renamed?.(relPath,newPath);
+
+    // Update current active note ID if it was affected
+    const currentId = get().currentNoteId;
+    if (isFile) {
+      const oldNoteId = normalizeNoteId(relPath);
+      const newNoteId = normalizeNoteId(newPath);
+      if (currentId === oldNoteId || currentId === relPath) {
+        set({ currentNoteId: newNoteId });
+        if (typeof window !== 'undefined') {
+          window.location.hash = `#/notes/${encodeURIComponent(newNoteId)}`;
         }
-        return null;
-      };
+      }
+      useGraphStore.getState().removeNoteFromGraph(oldNoteId);
+      void indexingCoordinator.deleteNote(oldNoteId).catch(error => console.warn('Index cleanup failed', error));
+      await get().loadVault();
 
-      const foundNode = findNodeInTree(get().fileTree, relPath);
-      const isFile = foundNode
-        ? !foundNode.is_dir
-        : (relPath.endsWith('.md') || get().notes.some((n) => n.id === relPath || n.id === normalizeNoteId(relPath)));
-
-      const parts = relPath.split('/').filter(Boolean);
-      parts.pop();
-
-      const finalName = isFile
-        ? (newName.endsWith('.md') ? newName : `${newName}.md`)
-        : newName.replace(/\.md$/, '').trim();
-      const newPath = parts.length > 0 ? `${parts.join('/')}/${finalName}` : finalName;
-
-      await storage.renameNode(relPath, newName);
-      await useGitStore.getState().renamed?.(relPath,newPath);
-
-      // Update current active note ID if it was affected
-      const currentId = get().currentNoteId;
-      if (isFile) {
-        const oldNoteId = normalizeNoteId(relPath);
-        const newNoteId = normalizeNoteId(newPath);
-        if (currentId === oldNoteId || currentId === relPath) {
-          set({ currentNoteId: newNoteId });
-          if (typeof window !== 'undefined') {
-            window.location.hash = `#/notes/${encodeURIComponent(newNoteId)}`;
-          }
-        }
-        useGraphStore.getState().removeNoteFromGraph(oldNoteId);
-        void indexingCoordinator.deleteNote(oldNoteId).catch(error => console.warn('Index cleanup failed', error));
-        await get().loadVault();
-
-      } else {
-        // Folder rename
-        const oldFolderId = normalizeNoteId(relPath);
-        const newFolderId = normalizeNoteId(newPath);
-        if (currentId && (currentId === oldFolderId || currentId.startsWith(oldFolderId + '/'))) {
-          const updatedCurrentId = newFolderId + currentId.slice(oldFolderId.length);
-          set({ currentNoteId: updatedCurrentId });
-        }
-        if (get().activeFolderPath === oldFolderId || get().activeFolderPath === relPath) {
-          set({ activeFolderPath: newFolderId });
-        }
-
-        // Clean up old folder in vector index and load reloaded vault
-        await indexingCoordinator.deleteFolder(oldFolderId);
-        await get().loadVault();
+    } else {
+      // Folder rename
+      const oldFolderId = normalizeNoteId(relPath);
+      const newFolderId = normalizeNoteId(newPath);
+      if (currentId && (currentId === oldFolderId || currentId.startsWith(oldFolderId + '/'))) {
+        const updatedCurrentId = newFolderId + currentId.slice(oldFolderId.length);
+        set({ currentNoteId: updatedCurrentId });
+      }
+      if (get().activeFolderPath === oldFolderId || get().activeFolderPath === relPath) {
+        set({ activeFolderPath: newFolderId });
       }
 
-
-    } catch (e) {
-      console.error('Failed to rename item:', e);
+      // Clean up old folder in vector index and load reloaded vault
+      await indexingCoordinator.deleteFolder(oldFolderId);
+      await get().loadVault();
     }
+
+
+
   },
 
   clearAllNotes: async () => {

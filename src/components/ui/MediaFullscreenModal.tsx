@@ -1,3 +1,4 @@
+import { useBackdrop } from '@/hooks/useBackdrop';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Maximize2, Sun, Moon, Grid } from 'lucide-react';
@@ -45,6 +46,7 @@ export const MediaFullscreenModal: React.FC<MediaFullscreenModalProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [data, onClose]);
+  const backdrop = useBackdrop(onClose);
 
   if (!data) return null;
 
@@ -68,7 +70,7 @@ export const MediaFullscreenModal: React.FC<MediaFullscreenModalProps> = ({
   return createPortal(
     <div
       className="fixed inset-0 z-[120] flex flex-col items-center justify-center bg-black/90 backdrop-blur-md transition-all duration-200 animate-in fade-in"
-      onClick={onClose}
+      {...backdrop}
     >
       {/* Top Header Bar */}
       <div

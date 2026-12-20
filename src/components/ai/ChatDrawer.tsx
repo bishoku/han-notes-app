@@ -1,3 +1,4 @@
+import { useChatDrafts, draftKey, writeDraft } from '@/store/chatDrafts';
 import { useNavigate } from 'react-router-dom';
 import { ChatScope } from './ChatScope';
 import { modeFor } from '@/services/ai/ragService';
@@ -60,7 +61,8 @@ export const ChatDrawer: React.FC<{ chatSpace: number }> = ({ chatSpace }) => {
   const { notes, currentNoteContent, currentNoteId } = useNoteStore();
   const { setViewMode } = useUiStore();
 
-  const [input, setInput] = useState('');
+  const key = draftKey(workspaceId, currentNoteId, currentSessionId);
+  const input = useChatDrafts(state => state[key] ?? '');
   const [isExpanded, setIsExpanded] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -169,11 +171,19 @@ export const ChatDrawer: React.FC<{ chatSpace: number }> = ({ chatSpace }) => {
 
   if (!open) return null;
 
-  const handleSend = () => {
+  const handleSend = async () => {
     if (!activeSession || !input.trim() || isStreaming) return;
     scroll.resume();
-    sendMessage(input);
-    setInput('');
+    writeDraft(key, '');
+    const previous = activeSession.messages.at(-1);
+    try {
+      await sendMessage(input);
+    } finally {
+      const session = useAiStore.getState().sessions.find(s => s.id === activeSession.id &&
+        s.workspaceId === workspaceId && s.noteId === currentNoteId);
+      const last = session?.messages.at(-1);
+      if (session && (last?.error || last === previous)) writeDraft(key, input, true);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -181,7 +191,7 @@ export const ChatDrawer: React.FC<{ chatSpace: number }> = ({ chatSpace }) => {
       setChatDrawerOpen(false);
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
@@ -286,7 +296,7 @@ export const ChatDrawer: React.FC<{ chatSpace: number }> = ({ chatSpace }) => {
             </button>
             {currentMessages.length > 0 && (
               <button
-                onClick={clearChat}
+                onClick={() => { if (window.confirm(t('confirmClearMessages', {name: activeSession?.title}))) clearChat(); }}
                 className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
                 title={t('aiClearChat')}
               >
@@ -405,6 +415,8 @@ export const ChatDrawer: React.FC<{ chatSpace: number }> = ({ chatSpace }) => {
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!window.confirm(t('confirmDeleteChat', {name: s.title}))) return;
+                                writeDraft(draftKey(workspaceId, currentNoteId, s.id), '');
                                 deleteSession(s.id);
                               }}
                               className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded cursor-pointer"
@@ -651,7 +663,7 @@ export const ChatDrawer: React.FC<{ chatSpace: number }> = ({ chatSpace }) => {
             ref={textareaRef}
             rows={1}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => writeDraft(key, e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t('aiInputPlaceholder')}
             className="w-full resize-none bg-transparent outline-none text-xs text-gray-900 dark:text-gray-100 placeholder-gray-400 min-h-[38px] max-h-[var(--composer-limit,min(18dvh,180px))] py-1.5 px-1 leading-relaxed custom-scrollbar"

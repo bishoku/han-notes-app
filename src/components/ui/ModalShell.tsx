@@ -1,3 +1,4 @@
+import { useBackdrop } from '@/hooks/useBackdrop';
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
@@ -14,6 +15,8 @@ export interface ModalShellProps {
   zIndexClass?: string;
   closeOnBackdropClick?: boolean;
   closeOnEscape?: boolean;
+  surfaceRef?: React.Ref<HTMLDivElement>;
+  busy?: boolean;
   children: React.ReactNode;
 }
 
@@ -34,13 +37,15 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   zIndexClass = 'z-[100]',
   closeOnBackdropClick = true,
   closeOnEscape = true,
-  children,
+  surfaceRef, busy, children,
 }) => {
+  const outer = React.useRef<HTMLDivElement>(null);
+  const backdrop = useBackdrop(closeOnBackdropClick ? onClose : undefined);
   useEffect(() => {
     if (!isOpen || !closeOnEscape) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && Array.from(document.querySelectorAll('[role=dialog]')).at(-1) === outer.current) {
         e.stopPropagation();
         onClose();
       }
@@ -60,13 +65,14 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         zIndexClass,
         backdropClassName
       )}
-      onClick={closeOnBackdropClick ? onClose : undefined}
+      ref={outer}
+      {...backdrop}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
       aria-label={ariaLabel}
     >
-      <div
+      <div ref={surfaceRef} inert={busy}
         className={cn(
           'relative w-full flex flex-col overflow-hidden',
           'bg-white/95 dark:bg-mac-sidebarDark/95 backdrop-blur-2xl',

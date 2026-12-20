@@ -1,3 +1,4 @@
+import { useDialogDraft } from '@/hooks/useDialogDraft';
 import {useWorkspaceStore} from '@/store/workspaceStore';
 import {BrowserStorage,getActiveStorageProvider} from '@/services/storage';
 import React, { useState } from 'react';
@@ -122,25 +123,34 @@ export const SettingsModal: React.FC = () => {
     }
   };
 
+  const [pending, setPending] = useState({dirty:false, busy:false});
+  const guard = useDialogDraft({
+    open:isSettingsModalOpen, dirty:pending.dirty, busy:pending.busy || isClearing || isSwitching,
+    close:() => {
+      if (clearStep !== 'none') setClearStep('none');
+      else setSettingsModalOpen(false);
+    },
+  });
+  function selectTab(tab: typeof activeTab) {
+    if (tab === activeTab || pending.busy || (pending.dirty && !window.confirm(t('draftWarning')))) return;
+    setActiveTab(tab);
+  }
+
   return (
     <ModalShell
-      isOpen={isSettingsModalOpen}
-      onClose={() => {
-        if (clearStep !== 'none') {
-          setClearStep('none');
-        } else {
-          setSettingsModalOpen(false);
-        }
-      }}
+      isOpen={isSettingsModalOpen} ariaLabel={t('settings')}
+      surfaceRef={guard.root} closeOnEscape={false} closeOnBackdropClick={false}
+      onClose={guard.requestClose}
       maxWidthClass="max-w-2xl"
       className="max-h-[92dvh] sm:max-h-[85vh] flex flex-col"
     >
+        {guard.feedback}
         {/* Header with Tabs */}
         <div className="flex items-center justify-between px-3 sm:px-6 py-3 sm:py-4 border-b border-gray-100 dark:border-zinc-800/80 bg-gray-50/50 dark:bg-zinc-900/50 gap-2">
           <div className="flex items-center gap-1 sm:gap-1.5 p-1 bg-gray-200/60 dark:bg-zinc-800 rounded-xl overflow-x-auto no-scrollbar touch-pan-x max-w-[calc(100%-48px)]">
             <button
               type="button"
-              onClick={() => setActiveTab('general')}
+              onClick={() => selectTab('general')}
               className={cn(
                 "px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shrink-0",
                 activeTab === 'general'
@@ -153,7 +163,7 @@ export const SettingsModal: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('integrations')}
+              onClick={() => selectTab('integrations')}
               className={cn(
                 "px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shrink-0",
                 activeTab === 'integrations'
@@ -166,7 +176,7 @@ export const SettingsModal: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('git')}
+              onClick={() => selectTab('git')}
               className={cn(
                 "px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shrink-0",
                 activeTab === 'git'
@@ -179,7 +189,7 @@ export const SettingsModal: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('clipper')}
+              onClick={() => selectTab('clipper')}
               className={cn(
                 "px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shrink-0",
                 activeTab === 'clipper'
@@ -192,7 +202,7 @@ export const SettingsModal: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('sync')}
+              onClick={() => selectTab('sync')}
               className={cn(
                 "px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shrink-0",
                 activeTab === 'sync'
@@ -206,7 +216,7 @@ export const SettingsModal: React.FC = () => {
           </div>
 
           <button
-            onClick={() => setSettingsModalOpen(false)}
+            onClick={guard.requestClose}
             className="min-w-[38px] min-h-[38px] w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center rounded-xl bg-black/5 dark:bg-white/5 text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 hover:bg-black/10 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer shrink-0"
             title={t('close')}
             aria-label={t('close')}
@@ -218,13 +228,13 @@ export const SettingsModal: React.FC = () => {
         {/* Content Body */}
         <div className="p-4 sm:p-6 flex flex-col gap-6 overflow-y-auto max-h-[75dvh] touch-pan-y">
           {activeTab === 'git' ? (
-            <GitSyncSettingsTab />
+            <GitSyncSettingsTab onPending={setPending} />
           ) : activeTab === 'integrations' ? (
             <IntegrationsSettingsTab />
           ) : activeTab === 'clipper' ? (
             <WebClipperSettingsTab />
           ) : activeTab === 'sync' ? (
-            <SyncSettingsTab />
+            <SyncSettingsTab onPending={setPending} />
           ) : (
             <>
               {/* Clear Success Banner */}
@@ -563,7 +573,7 @@ export const SettingsModal: React.FC = () => {
         {/* Footer */}
         <div className="px-5 py-3 border-t border-gray-100 dark:border-zinc-800 bg-gray-50/50 dark:bg-zinc-900/50 flex justify-end">
           <button
-            onClick={() => setSettingsModalOpen(false)}
+            onClick={guard.requestClose}
             className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-mac-accent text-white hover:bg-blue-600 transition-colors shadow-sm cursor-pointer"
           >
             {t('ok')}

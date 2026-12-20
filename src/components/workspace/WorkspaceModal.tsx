@@ -1,3 +1,4 @@
+import { useDialogDraft } from '@/hooks/useDialogDraft';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -54,9 +55,30 @@ export const WorkspaceModal: React.FC = () => {
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const [editing, setEditing] = useState(false);
+  const ws = workspaces.find(item => item.id === editingWsId);
+  const editDirty = !!ws && (ws.name !== editName || editColor !== (ws.color || WORKSPACE_COLORS[0]) || editIcon !== (ws.icon || 'Folder'));
+  const dirty = editDirty || !!newWsName || newWsColor !== WORKSPACE_COLORS[0] || newWsIcon !== 'Folder' || newWsStorageType !== 'indexeddb';
+  React.useEffect(() => {
+    if (!isWorkspaceModalOpen) {
+      setEditingWsId(null);
+      setDeletingWsId(null);
+      setNewWsName('');
+      setNewWsColor(WORKSPACE_COLORS[0]);
+      setNewWsIcon('Folder');
+      setNewWsStorageType('indexeddb');
+      setCreateError(null);
+    }
+  }, [isWorkspaceModalOpen]);
+  const guard = useDialogDraft({
+    open:isWorkspaceModalOpen, dirty, busy:isCreating || editing || isSwitching || isDeleting,
+    close:() => setWorkspaceModalOpen(false),
+  });
+
   if (!isWorkspaceModalOpen) return null;
 
   const handleStartEdit = (ws: Workspace) => {
+    if (editDirty && !window.confirm(t('draftWarning'))) return;
     setEditingWsId(ws.id);
     setEditName(ws.name);
     setEditColor(ws.color || WORKSPACE_COLORS[0]);
@@ -66,16 +88,19 @@ export const WorkspaceModal: React.FC = () => {
   const handleSaveEdit = async () => {
     if (!editingWsId || !editName.trim()) return;
     try {
+      setEditing(true);
       await renameWorkspace(editingWsId, editName.trim(), editColor, editIcon);
       setEditingWsId(null);
-    } catch (err: any) {
-      console.error('[WorkspaceModal] Save edit failed:', err);
+    } catch {
+      setCreateError(t('draftSaveError'));
+    } finally {
+      setEditing(false);
     }
   };
 
   const handleCreateNew = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newWsName.trim()) return;
+    if (!newWsName.trim() || (editDirty && !window.confirm(t('draftWarning')))) return;
 
     setCreateError(null);
     setIsCreating(true);
@@ -83,10 +108,8 @@ export const WorkspaceModal: React.FC = () => {
     try {
       if (newWsStorageType === 'browser') {
         const ws = await createBrowserWorkspace();
-        if (ws) {
-          // If custom color/icon were picked, update them
-          await renameWorkspace(ws.id, newWsName.trim() || ws.name, newWsColor, newWsIcon);
-        }
+        if (!ws) return;
+        await renameWorkspace(ws.id, newWsName.trim() || ws.name, newWsColor, newWsIcon);
       } else {
         await createWorkspace({
           name: newWsName.trim(),
@@ -111,6 +134,7 @@ export const WorkspaceModal: React.FC = () => {
     setDeleteError(null);
     setIsDeleting(true);
     try {
+      if (dirty && !window.confirm(t('draftWarning'))) return;
       await deleteWorkspace(wsId);
       setDeletingWsId(null);
     } catch (err: any) {
@@ -123,11 +147,13 @@ export const WorkspaceModal: React.FC = () => {
   return (
     <ModalShell
       isOpen={isWorkspaceModalOpen}
-      onClose={() => setWorkspaceModalOpen(false)}
+      surfaceRef={guard.root} closeOnEscape={false} closeOnBackdropClick={false} busy={guard.blocked}
+      onClose={guard.requestClose}
       maxWidthClass="max-w-2xl"
       titleId="workspace-modal-title"
       className="max-h-[90vh] flex flex-col"
     >
+      {guard.feedback}
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100 dark:border-zinc-800/80">
           <div className="flex items-center gap-2.5">
@@ -145,7 +171,7 @@ export const WorkspaceModal: React.FC = () => {
           </div>
 
           <button
-            onClick={() => setWorkspaceModalOpen(false)}
+            onClick={guard.requestClose}
             className="p-2 rounded-xl text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
           >
             <X size={18} />
@@ -195,7 +221,7 @@ export const WorkspaceModal: React.FC = () => {
                           {t('save')}
                         </button>
                         <button
-                          onClick={() => setEditingWsId(null)}
+                          onClick={() => { if (!editDirty || window.confirm(t('draftWarning'))) setEditingWsId(null); }}
                           className="px-3 py-1.5 rounded-xl text-xs text-gray-500 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
                         >
                           {t('cancel')}
@@ -331,6 +357,7 @@ export const WorkspaceModal: React.FC = () => {
                           {!isActive && (
                             <button
                               onClick={async () => {
+                                if (dirty && !window.confirm(t('draftWarning'))) return;
                                 await switchWorkspace(ws.id);
                                 setWorkspaceModalOpen(false);
                               }}

@@ -41,6 +41,7 @@ export const MindmapNodeDetails: React.FC<MindmapNodeDetailsProps> = ({
   const handleOpenNote = async () => {
     if (node.isGhost) {
       const newId = await createNote(node.title);
+      if (!newId) return;
       setViewMode('notes');
       navigate(`/notes/${encodeURIComponent(newId)}`);
     } else {

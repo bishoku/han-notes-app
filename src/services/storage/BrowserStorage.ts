@@ -248,13 +248,19 @@ export class BrowserStorage implements IStorageService {
     return navigator.locks ? navigator.locks.request('han:write:' + path, write) : write();
   }
 
-  async createNoteInFolder(parentPath: string, title: string): Promise<void> {
+  async createNoteInFolder(parentPath: string, title: string, initialContent?: string): Promise<void> {
     const fileName = title.endsWith('.md') ? title : `${title}.md`;
     const path = parentPath ? `${parentPath}/${fileName}` : fileName;
     const noteTitle = title.replace(/\.md$/, '');
     const now = new Date().toISOString();
     const frontmatter = `---\ncreated_at: ${now}\nupdated_at: ${now}\ntags: []\n---\n\n`;
-    await writeFileText(this.getDir(), path, `${frontmatter}# ${noteTitle}\n`);
+    const dir = this.getDir();
+    const create = async () => {
+      if (await getOrCreateFile(dir, path, false)) throw new Error('Duplicate file');
+      await writeFileText(dir, path, initialContent === undefined ? `${frontmatter}# ${noteTitle}\n` : stampNote(initialContent));
+    };
+    if (navigator.locks) await navigator.locks.request('han:write:' + path, create);
+    else await create();
     this.index?.invalidate();
     invalidateNoteMetaCache(path);
   }
@@ -328,6 +334,7 @@ export class BrowserStorage implements IStorageService {
 
       if (relativePath === newPath) return;
 
+      if (await getOrCreateFile(dir, newPath, false)) throw new Error('Duplicate file');
       await writeFileText(dir, newPath, content);
       await deleteFileByPath(dir, relativePath);
       this.index?.invalidate();

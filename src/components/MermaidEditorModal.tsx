@@ -1,3 +1,4 @@
+import { useDialogDraft } from '@/hooks/useDialogDraft';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import CodeMirror from '@uiw/react-codemirror';
@@ -31,7 +32,7 @@ interface MermaidEditorModalProps {
   from?: number;
   to?: number;
   onClose: () => void;
-  onSave: (payload: MermaidSavePayload) => void;
+  onSave: (payload: MermaidSavePayload) => void | Promise<void>;
 }
 
 const DEFAULT_CODE = MERMAID_TEMPLATES[0].code;
@@ -167,7 +168,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 1800);
     } catch {
-      // Ignored
+      guard.copyFailed();
     }
   };
 
@@ -178,19 +179,17 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
       setCopiedSvg(true);
       setTimeout(() => setCopiedSvg(false), 1800);
     } catch {
-      // Ignored
+      guard.copyFailed();
     }
   };
 
-  const handleSave = () => {
-    onSave({
-      code: code.trim(),
-      width,
-      from,
-      to,
-    });
-    onClose();
-  };
+  const guard = useDialogDraft({
+    open: isOpen, close: onClose,
+    dirty: code !== (resolvedCode || (isEditing ? '' : DEFAULT_CODE)),
+    escape: showTemplateDropdown ? () => setShowTemplateDropdown(false) : undefined,
+    save: !code.trim() || syntaxError || isRendering ? undefined
+      : () => onSave({ code: code.trim(), width, from, to }),
+  });
 
   const editorExtensions = useMemo(() => [
     EditorView.lineWrapping,
@@ -202,9 +201,9 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
   return createPortal(
     <div
       className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 backdrop-blur-md p-3 sm:p-6 animate-in fade-in duration-150"
-      onClick={onClose}
     >
-      <div
+      {guard.feedback}
+      <div ref={guard.root} role="dialog" aria-label={t('mermaidEditorTitle')} aria-modal="true" inert={guard.blocked}
         className="relative w-full max-w-[1550px] h-[92vh] max-h-[920px] bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-zinc-800 flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
@@ -216,7 +215,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
           templateMenuRef={templateMenuRef}
           layoutMode={layoutMode}
           onChangeLayoutMode={setLayoutMode}
-          onClose={onClose}
+          onClose={guard.requestClose}
         />
 
         {/* ─── Modal Main Body ─── */}
@@ -293,8 +292,8 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
           isEditing={isEditing}
           onCopyCode={handleCopyCode}
           onCopySvg={handleCopySvg}
-          onClose={onClose}
-          onSave={handleSave}
+          onClose={guard.requestClose}
+          onSave={guard.save}
         />
       </div>
     </div>,

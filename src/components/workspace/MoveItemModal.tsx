@@ -1,3 +1,4 @@
+import { useDialogDraft } from '@/hooks/useDialogDraft';
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -101,7 +102,7 @@ export const MoveItemModal: React.FC = () => {
     return folderList.filter((f) => f.toLowerCase().includes(q));
   }, [folderList, searchQuery]);
 
-  if (!isOpen || !item) return null;
+
 
   const handleClose = () => {
     if (isMoving) return;
@@ -110,18 +111,23 @@ export const MoveItemModal: React.FC = () => {
     setStatusMessage(null);
   };
 
+  const guard = useDialogDraft({open:isOpen, busy:isMoving, dirty:!!newFolderName, close:handleClose});
+  if (!isOpen || !item) return null;
+  const canLeaveFolder = () => !newFolderName || window.confirm(t('draftWarning'));
+
   // ── Move to Folder in Current Workspace ──
   const handleMoveToFolder = async (destDir: string) => {
-    if (destDir === currentParent) return;
+    if (destDir === currentParent || !canLeaveFolder()) return;
     setIsMoving(true);
     setStatusMessage(null);
 
     try {
-      await moveNode(item.path, destDir);
+      await moveNode(item.path, destDir, true);
       setStatusMessage({
         type: 'success',
         text: t('moveSuccess', { name: item.name }),
       });
+      setNewFolderName('');
       // Auto close after brief display
       setTimeout(() => {
         handleClose();
@@ -148,7 +154,8 @@ export const MoveItemModal: React.FC = () => {
 
     try {
       await createFolder(folder, '');
-      await moveNode(item.path, folder);
+      await moveNode(item.path, folder, true);
+      setNewFolderName('');
       setStatusMessage({
         type: 'success',
         text: t('moveSuccess', { name: item.name }),
@@ -195,7 +202,8 @@ export const MoveItemModal: React.FC = () => {
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-200">
-      <div
+      {guard.feedback}
+      <div role="dialog" ref={guard.root} aria-modal="true" aria-label={item.name} inert={guard.blocked}
         className={cn(
           'w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl md:rounded-3xl overflow-hidden shadow-2xl',
           'bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl border border-gray-200/80 dark:border-zinc-800/80',
@@ -219,7 +227,7 @@ export const MoveItemModal: React.FC = () => {
           </div>
 
           <button
-            onClick={handleClose}
+            onClick={guard.requestClose}
             disabled={isMoving}
             className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer shrink-0"
           >
@@ -243,7 +251,7 @@ export const MoveItemModal: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setActiveTab('workspace')}
+            onClick={() => { if (canLeaveFolder()) { setNewFolderName(''); setActiveTab('workspace'); } }}
             className={cn(
               'flex items-center gap-2 pb-2.5 px-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer',
               activeTab === 'workspace'

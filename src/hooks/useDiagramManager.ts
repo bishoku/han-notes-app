@@ -1,3 +1,9 @@
+import { DialogFailure } from './useDialogDraft';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import { requireSavedDraft } from '@/store/editorDraft';
+import { showToast } from '@/store/toastStore';
+import i18n from '@/i18n';
+import { prepareSafeDocumentInsertion } from '@/utils/markdownSanitizer';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import type React from 'react';
 import type { EditorView } from '@codemirror/view';
@@ -19,32 +25,29 @@ import type { ExcalidrawSavePayload } from '@/components/ExcalidrawEditorModal';
  */
 export function useDiagramManager(
   currentNoteId: string | null,
-  onInsertText: (text: string, atPos?: number) => void,
   editorRef?: React.RefObject<EditorView | null>
 ) {
-  // Captured insertion position for when modal saves
-  const insertPosRef = useRef<number | null>(null);
+  const target = useRef<{note:string; workspace:string|null; doc:string; pos:number; version:string} | null>(null);
+  const capture = useCallback((pos?:number) => {
+    const view = editorRef?.current;
+    if (!view || !currentNoteId) return null;
+    return target.current = { note: currentNoteId, workspace: useWorkspaceStore.getState().activeWorkspaceId,
+      doc: view.state.doc.toString(), pos: pos ?? view.state.selection.main.head, version: crypto.randomUUID() };
+  }, [editorRef, currentNoteId]);
 
   // Diagram Modal state (YADA)
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
   const [diagramInitialMetadata, setDiagramInitialMetadata] = useState<{ logicalData?: any; visualData?: any } | null>(null);
-  const [, setEditingDiagramId] = useState<string | null>(null);
   const editingDiagramIdRef = useRef<string | null>(null);
 
   // Excalidraw Modal state
   const [excalidrawModalOpen, setExcalidrawModalOpen] = useState(false);
   const [sketchInitialData, setSketchInitialData] = useState<any | null>(null);
-  const [, setEditingSketchId] = useState<string | null>(null);
   const editingSketchIdRef = useRef<string | null>(null);
 
   const openDiagramEditor = useCallback(async (diagramId?: string, explicitRelPath?: string, targetPos?: number) => {
-    if (typeof targetPos === 'number') {
-      insertPosRef.current = targetPos;
-    } else if (editorRef?.current) {
-      insertPosRef.current = editorRef.current.state.selection.main.head;
-    } else {
-      insertPosRef.current = null;
-    }
+    const source = capture(targetPos);
+    if (!source) return;
     if (diagramId && currentNoteId) {
       try {
         const cleanId = diagramId.replace(/^diagram-/, '');
@@ -56,31 +59,25 @@ export function useDiagramManager(
 
         const bytes = await storage.getImageBytes(targetPath);
         const meta = extractPngMetadata(bytes, YADA_METADATA_KEYWORD);
+        if (!meta) throw new Error("Missing metadata");
+        if (target.current !== source) return;
         setDiagramInitialMetadata(meta);
-        setEditingDiagramId(cleanId);
         editingDiagramIdRef.current = cleanId;
       } catch (err) {
         console.error('Failed to extract diagram metadata from PNG', err);
-        setDiagramInitialMetadata(null);
-        setEditingDiagramId(null);
-        editingDiagramIdRef.current = null;
+        showToast(i18n.t('drawingReadError'), {type:'error'});
+        return;
       }
     } else {
       setDiagramInitialMetadata(null);
-      setEditingDiagramId(null);
       editingDiagramIdRef.current = null;
     }
     setDiagramModalOpen(true);
-  }, [currentNoteId, editorRef]);
+  }, [currentNoteId, capture]);
 
   const openExcalidrawEditor = useCallback(async (sketchId?: string, explicitRelPath?: string, targetPos?: number) => {
-    if (typeof targetPos === 'number') {
-      insertPosRef.current = targetPos;
-    } else if (editorRef?.current) {
-      insertPosRef.current = editorRef.current.state.selection.main.head;
-    } else {
-      insertPosRef.current = null;
-    }
+    const source = capture(targetPos);
+    if (!source) return;
     if (sketchId && currentNoteId) {
       try {
         const cleanId = sketchId.replace(/^sketch-/, '');
@@ -92,22 +89,21 @@ export function useDiagramManager(
 
         const bytes = await storage.getImageBytes(targetPath);
         const meta = extractPngMetadata(bytes, EXCALIDRAW_METADATA_KEYWORD);
+        if (!meta) throw new Error("Missing metadata");
+        if (target.current !== source) return;
         setSketchInitialData(meta);
-        setEditingSketchId(cleanId);
         editingSketchIdRef.current = cleanId;
       } catch (err) {
         console.error('Failed to load sketch PNG metadata', err);
-        setSketchInitialData(null);
-        setEditingSketchId(null);
-        editingSketchIdRef.current = null;
+        showToast(i18n.t('drawingReadError'), {type:'error'});
+        return;
       }
     } else {
       setSketchInitialData(null);
-      setEditingSketchId(null);
       editingSketchIdRef.current = null;
     }
     setExcalidrawModalOpen(true);
-  }, [currentNoteId, editorRef]);
+  }, [currentNoteId, capture]);
 
   // Listen for custom edit-diagram events dispatched from image widgets
   useEffect(() => {
@@ -125,117 +121,53 @@ export function useDiagramManager(
     return () => window.removeEventListener('edit-diagram', handleEditDiagram as EventListener);
   }, [openDiagramEditor, openExcalidrawEditor]);
 
-  const handleSaveDiagram = useCallback(async (payload: DiagramSavePayload) => {
-    if (!currentNoteId) return;
-
-    try {
-      const isEditing = !!editingDiagramIdRef.current;
-      const diagramId = editingDiagramIdRef.current || crypto.randomUUID();
-
-      // Update ref immediately to prevent race conditions on rapid auto-saves
-      if (!editingDiagramIdRef.current) {
-        editingDiagramIdRef.current = diagramId;
-        setEditingDiagramId(diagramId);
-      }
-
-      const fileNamePng = `diagram-${diagramId}.png`;
-
-      if (payload.previewDataUri) {
-        // Save self-contained PNG containing YADA_DIAGRAM chunk
-        const base64Data = payload.previewDataUri.replace(/^data:image\/\w+;base64,/, '');
-        const binaryStr = atob(base64Data);
-        const rawBytes = new Uint8Array(binaryStr.length);
-        for (let i = 0; i < binaryStr.length; i++) {
-          rawBytes[i] = binaryStr.charCodeAt(i);
-        }
-
-        const projectPayload = {
-          logicalData: payload.logicalJson ? (typeof payload.logicalJson === 'string' ? JSON.parse(payload.logicalJson) : payload.logicalJson) : {},
-          visualData: payload.visualJson ? (typeof payload.visualJson === 'string' ? JSON.parse(payload.visualJson) : payload.visualJson) : {},
-        };
-
-        // Guarantee PNG metadata injection on the HAN side
-        const enrichedBytes = injectPngMetadata(rawBytes, YADA_METADATA_KEYWORD, projectPayload);
-        const relPathPng = await storage.saveImageBytes(currentNoteId, fileNamePng, enrichedBytes as any);
-
-        const language = useUiStore.getState().language;
-        const aiSummary = payload.aiSummary || generateDiagramAiSummary(projectPayload.logicalData, projectPayload.visualData, language);
-        const aiCommentBlock = formatDiagramAiComment(fileNamePng, aiSummary);
-
-        if (!isEditing) {
-          onInsertText(`![${fileNamePng}](${relPathPng})\n${aiCommentBlock}\n`, insertPosRef.current ?? undefined);
-        } else {
-          // Sync AI comment in document when editing existing diagram
-          if (editorRef?.current) {
-            const view = editorRef.current;
-            const currentDoc = view.state.doc.toString();
-            const updatedDoc = updateDiagramAiCommentInMarkdown(currentDoc, fileNamePng, aiSummary);
-            if (updatedDoc !== currentDoc) {
-              view.dispatch({
-                changes: { from: 0, to: view.state.doc.length, insert: updatedDoc },
-              });
-            }
-          } else {
-            const currentNoteContent = useNoteStore.getState().currentNoteContent;
-            if (currentNoteContent) {
-              const updatedDoc = updateDiagramAiCommentInMarkdown(currentNoteContent, fileNamePng, aiSummary);
-              if (updatedDoc !== currentNoteContent) {
-                await useNoteStore.getState().updateNote(updatedDoc);
-              }
-            }
-          }
-        }
-      }
-
-      // Dispatch custom event to instantly update image widget in CodeMirror view
-      window.dispatchEvent(
-        new CustomEvent('refresh-diagram-image', {
-          detail: { diagramId, dataUrl: payload.previewDataUri },
-        })
-      );
-    } catch (err) {
-      console.error('Failed to save diagram', err);
-    } finally {
-      setEditingDiagramId(null);
-      insertPosRef.current = null;
+  // Copy on write. The previous PNG can still be referenced by other notes or history.
+  async function saveDrawing(kind: 'diagram' | 'sketch', oldId: string | null, bytes: Uint8Array, summary?: string) {
+    const source = target.current;
+    if (!source) throw new Error('No target');
+    function check() {
+      const note = useNoteStore.getState();
+      if (!source || source !== target.current || source.workspace !== useWorkspaceStore.getState().activeWorkspaceId ||
+          source.note !== note.currentNoteId || source.doc !== editorRef?.current?.state.doc.toString() ||
+          source.doc !== note.currentNoteContent.replace(/\r\n?/g, '\n')) throw new Error('Changed source');
     }
-  }, [currentNoteId, onInsertText, editorRef]);
-
-  const handleSaveSketch = useCallback(async (payload: ExcalidrawSavePayload) => {
-    if (!currentNoteId) return;
-
-    try {
-      const isEditing = !!editingSketchIdRef.current;
-      const sketchId = editingSketchIdRef.current || crypto.randomUUID();
-
-      if (!editingSketchIdRef.current) {
-        editingSketchIdRef.current = sketchId;
-        setEditingSketchId(sketchId);
-      }
-
-      const fileNamePng = `sketch-${sketchId}.png`;
-
-      // Save self-contained PNG Blob (embedded Excalidraw scene)
-      const arrayBuffer = await payload.pngBlob.arrayBuffer();
-      const bytes = new Uint8Array(arrayBuffer);
-      const relPathPng = await storage.saveImageBytes(currentNoteId, fileNamePng, bytes);
-
-      if (!isEditing) {
-        onInsertText(`![${fileNamePng}](${relPathPng})\n`, insertPosRef.current ?? undefined);
-      }
-
-      window.dispatchEvent(
-        new CustomEvent('refresh-diagram-image', {
-          detail: { diagramId: `sketch-${sketchId}` },
-        })
-      );
-    } catch (err) {
-      console.error('Failed to save Excalidraw sketch:', err);
-    } finally {
-      setEditingSketchId(null);
-      insertPosRef.current = null;
+    await requireSavedDraft();
+    check();
+    const name = `${kind}-${source.version}.png`;
+    const path = await storage.saveImageBytes(source.note, name, bytes).catch(() => {
+      throw new DialogFailure(i18n.t('drawingWriteError'));
+    });
+    check();
+    let text = source.doc;
+    if (oldId) {
+      const old = `${kind}-${oldId}.png`;
+      text = text.replace(/!\[([^\]\n]*)\]\(([^)\n]*)\)/g, (match, alt, url) =>
+        url.split('/').pop() === old ? `![${alt === old ? name : alt}](${path})` : match);
+      if (text === source.doc) throw new Error('Missing drawing');
+      if (summary) text = updateDiagramAiCommentInMarkdown(text.replaceAll('diagram-ai:' + old, 'diagram-ai:' + name), name, summary);
+    } else {
+      const block = `![${name}](${path})\n` + (summary ? formatDiagramAiComment(name, summary) + '\n' : '');
+      const {safeFrom, safeInsertText} = prepareSafeDocumentInsertion(text, source.pos, block);
+      text = text.slice(0, safeFrom) + safeInsertText + text.slice(safeFrom);
     }
-  }, [currentNoteId, onInsertText]);
+    await useNoteStore.getState().updateNote(text, source.note).catch(() => {
+      throw new DialogFailure(i18n.t('drawingLinkError'));
+    });
+  }
+
+  async function handleSaveDiagram(payload: DiagramSavePayload) {
+    if (!payload.previewDataUri || !payload.logicalJson) throw new DialogFailure(i18n.t('drawingExportError'));
+    const raw = Uint8Array.from(atob(payload.previewDataUri.split(',')[1]), c => c.charCodeAt(0));
+    const logicalData = typeof payload.logicalJson === 'string' ? JSON.parse(payload.logicalJson) : payload.logicalJson;
+    const visualData = typeof payload.visualJson === 'string' ? JSON.parse(payload.visualJson) : payload.visualJson ?? {};
+    const bytes = injectPngMetadata(raw, YADA_METADATA_KEYWORD, {logicalData, visualData});
+    const summary = payload.aiSummary || generateDiagramAiSummary(logicalData, visualData, useUiStore.getState().language);
+    await saveDrawing('diagram', editingDiagramIdRef.current, new Uint8Array(bytes), summary);
+  }
+
+  async function handleSaveSketch(payload: ExcalidrawSavePayload) {
+    await saveDrawing('sketch', editingSketchIdRef.current, new Uint8Array(await payload.pngBlob.arrayBuffer()));
+  }
 
   return {
     diagramModalOpen,

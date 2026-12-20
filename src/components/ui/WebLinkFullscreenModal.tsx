@@ -1,3 +1,4 @@
+import { useBackdrop } from '@/hooks/useBackdrop';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -56,6 +57,7 @@ export const WebLinkFullscreenModal: React.FC<WebLinkFullscreenModalProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [data, onClose]);
+  const backdrop = useBackdrop(onClose);
 
   if (!data || !meta) return null;
 
@@ -91,7 +93,7 @@ export const WebLinkFullscreenModal: React.FC<WebLinkFullscreenModalProps> = ({
   return createPortal(
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center p-0 md:p-6 bg-black/80 backdrop-blur-md select-none animate-in fade-in duration-200"
-      onClick={onClose}
+      {...backdrop}
     >
       <div
         className="w-full max-w-6xl h-full md:h-[92vh] bg-white dark:bg-zinc-900 border-0 md:border border-gray-200 dark:border-zinc-800 rounded-none md:rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"

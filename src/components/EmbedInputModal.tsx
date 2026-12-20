@@ -1,3 +1,4 @@
+import { useDialogDraft } from '@/hooks/useDialogDraft';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Globe, X, Link, Check, Sparkles } from 'lucide-react';
@@ -17,7 +18,7 @@ interface EmbedInputModalProps {
   from?: number;
   to?: number;
   onClose: () => void;
-  onSave: (payload: EmbedSavePayload) => void;
+  onSave: (payload: EmbedSavePayload) => void | Promise<void>;
 }
 
 export const EmbedInputModal: React.FC<EmbedInputModalProps> = ({
@@ -47,30 +48,27 @@ export const EmbedInputModal: React.FC<EmbedInputModalProps> = ({
     }
   }, [isOpen, initialUrl, initialHeight]);
 
+  const guard = useDialogDraft({
+    open: isOpen, close: onClose,
+    dirty: url !== (initialUrl || '') || height !== (initialHeight || 480),
+    save: async () => {
+      if (!url.trim()) {
+        setError(t('embedUrlRequired'));
+        inputRef.current?.focus();
+        return false;
+      }
+      await onSave({ url: url.trim(), height: Math.max(160, Math.min(1600, Number(height) || 480)), from, to });
+    },
+  });
+
   if (!isOpen) return null;
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = url.trim();
-    if (!trimmed) {
-      setError(t('embedUrlRequired', 'Lütfen geçerli bir bağlantı adresi girin.'));
-      return;
-    }
-
-    onSave({
-      url: trimmed,
-      height: Math.max(160, Math.min(1600, Number(height) || 480)),
-      from,
-      to,
-    });
-    onClose();
-  };
 
   const isEditing = Boolean(from !== undefined && to !== undefined);
 
   return createPortal(
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150 select-none">
-      <div className="relative w-full max-w-md bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-zinc-800 p-5 overflow-hidden animate-in zoom-in-95 duration-150">
+      {guard.feedback}
+      <div ref={guard.root} role="dialog" aria-label={t('embedModalTitle')} aria-modal="true" inert={guard.blocked} className="relative w-full max-w-md bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-zinc-800 p-5 max-h-[92dvh] overflow-y-auto animate-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-zinc-800">
           <div className="flex items-center gap-2.5">
@@ -88,7 +86,7 @@ export const EmbedInputModal: React.FC<EmbedInputModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={guard.requestClose}
             className="w-7 h-7 flex items-center justify-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <X size={16} />
@@ -96,7 +94,7 @@ export const EmbedInputModal: React.FC<EmbedInputModalProps> = ({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
+        <form onSubmit={e => { e.preventDefault(); guard.save(); }} className="mt-4 space-y-3.5">
           <div>
             <label className="block text-[11px] font-medium text-gray-700 dark:text-gray-300 mb-1.5">
               {t('url', 'Bağlantı URL')}
@@ -148,7 +146,7 @@ export const EmbedInputModal: React.FC<EmbedInputModalProps> = ({
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100 dark:border-zinc-800 mt-4">
             <button
               type="button"
-              onClick={onClose}
+              onClick={guard.requestClose}
               className="px-3.5 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-xl transition-colors cursor-pointer"
             >
               {t('cancel', 'Vazgeç')}

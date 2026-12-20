@@ -1,3 +1,4 @@
+import { useDialogDraft } from '@/hooks/useDialogDraft';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import CodeMirror from '@uiw/react-codemirror';
@@ -34,13 +35,13 @@ interface CodeEditorModalProps {
   from?: number;
   to?: number;
   onClose: () => void;
-  onSave: (payload: CodeSavePayload) => void;
+  onSave: (payload: CodeSavePayload) => void | Promise<void>;
 }
 
 export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
   isOpen,
   initialCode = '',
-  initialLang = 'typescript',
+  initialLang,
   from,
   to,
   onClose,
@@ -51,7 +52,8 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
   const isDark = theme !== 'light';
 
   const [code, setCode] = useState<string>(initialCode);
-  const [selectedLang, setSelectedLang] = useState<string>(initialLang || 'typescript');
+  const defaultLang = initialLang?.toLowerCase().trim() || (from !== undefined ? 'plaintext' : 'typescript');
+  const [selectedLang, setSelectedLang] = useState(defaultLang);
   const [langExtension, setLangExtension] = useState<any[]>([]);
   const [showLangDropdown, setShowLangDropdown] = useState<boolean>(false);
   const [langSearch, setLangSearch] = useState<string>('');
@@ -73,12 +75,11 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setCode(initialCode);
-      const cleanLang = (initialLang || 'typescript').toLowerCase().trim();
-      setSelectedLang(cleanLang || 'typescript');
+      setSelectedLang(defaultLang);
       setShowLangDropdown(false);
       setLangSearch('');
     }
-  }, [isOpen, initialCode, initialLang]);
+  }, [isOpen, initialCode, defaultLang]);
 
   // Click outside listener for language dropdown
   useEffect(() => {
@@ -140,40 +141,20 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
     });
   }, []);
 
-  // Keyboard Shortcuts (Cmd+Enter to save, Esc to close)
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !showLangDropdown) {
-        onClose();
-      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        e.preventDefault();
-        handleSave();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+  const guard = useDialogDraft({
+    open: isOpen, close: onClose,
+    dirty: code !== initialCode || selectedLang !== defaultLang,
+    escape: showLangDropdown ? () => setShowLangDropdown(false) : undefined,
+    save: () => onSave({ code, lang: selectedLang === 'plaintext' ? '' : selectedLang, from, to }),
   });
-
-  const handleSave = () => {
-    onSave({
-      code,
-      lang: selectedLang === 'plaintext' ? '' : selectedLang,
-      from,
-      to,
-    });
-    onClose();
-  };
 
   const handleCopyCode = async () => {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch (err) {
-      console.error('Failed to copy code:', err);
+    } catch {
+      guard.copyFailed();
     }
   };
 
@@ -213,9 +194,9 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
   return createPortal(
     <div
       className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 backdrop-blur-md p-0 sm:p-6 animate-in fade-in duration-150"
-      onClick={onClose}
     >
-      <div
+      {guard.feedback}
+      <div ref={guard.root} role="dialog" aria-label={t('codeEditorTitle')} aria-modal="true" inert={guard.blocked}
         className="relative w-full max-w-[1100px] h-full sm:h-[86vh] max-h-none sm:max-h-[860px] bg-white dark:bg-zinc-900 rounded-none sm:rounded-2xl shadow-2xl border-0 sm:border border-gray-200 dark:border-zinc-800 flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
@@ -333,7 +314,7 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
             {/* Close Button */}
             <button
               type="button"
-              onClick={onClose}
+              onClick={guard.requestClose}
               className="min-w-[36px] min-h-[36px] w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center rounded-xl bg-gray-200/60 dark:bg-zinc-800 text-gray-600 dark:text-gray-300 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 active:scale-95 transition-all cursor-pointer shrink-0"
               title={t('close')}
               aria-label={t('close')}
@@ -397,7 +378,7 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={guard.requestClose}
               className="min-h-[36px] px-3.5 sm:px-4 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-xl transition-colors cursor-pointer active:scale-95"
             >
               {t('cancel')}
@@ -405,7 +386,7 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
 
             <button
               type="button"
-              onClick={handleSave}
+              onClick={guard.save}
               className="min-h-[36px] flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-xl shadow-xs transition-all cursor-pointer active:scale-95"
             >
               <Check size={14} />

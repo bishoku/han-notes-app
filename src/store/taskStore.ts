@@ -70,41 +70,38 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   updateTaskMetadata: async (noteId, lineNumber, content, completed, metadata) => {
+    const finalAssignees = metadata.assignees && metadata.assignees.length > 0
+      ? metadata.assignees
+      : (metadata.assignee ? [metadata.assignee] : []);
+
+    await requireSavedDraft();
+    await storage.updateTaskMetadata(
+      noteId,
+      lineNumber,
+      content,
+      completed,
+      metadata.description || null,
+      metadata.startDate || null,
+      metadata.endDate || null,
+      metadata.priority || null,
+      finalAssignees.join(', ') || null,
+      finalAssignees,
+      metadata.progress !== undefined ? metadata.progress : null,
+      metadata.tags || [],
+      metadata.relatedNotes || [],
+    );
+    await get().loadTasks();
+
+    // Update graph store with the new content of the note
     try {
-      const finalAssignees = metadata.assignees && metadata.assignees.length > 0 
-        ? metadata.assignees 
-        : (metadata.assignee ? [metadata.assignee] : []);
-
-      await requireSavedDraft();
-      await storage.updateTaskMetadata(
-        noteId,
-        lineNumber,
-        content,
-        completed,
-        metadata.description || null,
-        metadata.startDate || null,
-        metadata.endDate || null,
-        metadata.priority || null,
-        finalAssignees.join(', ') || null,
-        finalAssignees,
-        metadata.progress !== undefined ? metadata.progress : null,
-        metadata.tags || [],
-        metadata.relatedNotes || [],
-      );
-      await get().loadTasks();
-
-      // Update graph store with the new content of the note
-      try {
-        const updatedContent = await storage.readNote(noteId);
-        useGraphStore.getState().updateNoteContent(noteId, updatedContent);
-      } catch (e) {
-        console.error("Failed to update graph content for note:", e);
-      }
-
-      // Refresh editor content if updated note is currently open
-      await useNoteStore.getState().refreshCurrentNote();
+      const updatedContent = await storage.readNote(noteId);
+      useGraphStore.getState().updateNoteContent(noteId, updatedContent);
     } catch (e) {
-      console.error("Failed to update task metadata:", e);
+      console.error("Failed to update graph content for note:", e);
     }
+
+    // Refresh editor content if updated note is currently open
+    await useNoteStore.getState().refreshCurrentNote();
+
   }
 }));

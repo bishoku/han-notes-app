@@ -1,7 +1,6 @@
 import { useState, useCallback } from 'react';
 import { useTaskStore } from '@/store/taskStore';
 import { useDecisionStore } from '@/store/decisionStore';
-import { useNoteStore } from '@/store/noteStore';
 import type { TaskEditData } from '@/components/TaskEditModal';
 import type { DecisionEditData } from '@/components/DecisionEditModal';
 import { parseTaskLineText, parseDecisionLineText } from '@/utils/lineParser';
@@ -13,7 +12,7 @@ import { parseTaskLineText, parseDecisionLineText } from '@/utils/lineParser';
 export function useTaskDecisionModals(currentNoteId: string | null) {
   const { updateTaskMetadata } = useTaskStore();
   const { updateDecisionMetadata } = useDecisionStore();
-  const { selectNote } = useNoteStore();
+
 
   const [taskModalData, setTaskModalData] = useState<TaskEditData | null>(null);
   const [decisionModalData, setDecisionModalData] = useState<DecisionEditData | null>(null);
@@ -57,11 +56,7 @@ export function useTaskDecisionModals(currentNoteId: string | null) {
         relatedNotes: updated.relatedNotes,
       }
     );
-    if (currentNoteId) {
-      await selectNote(currentNoteId);
-    }
-    setTaskModalData(null);
-  }, [currentNoteId, updateTaskMetadata, selectNote]);
+  }, [updateTaskMetadata]);
 
   const handleOpenDecisionModal = useCallback((btnState: { show: boolean; lineText: string; lineNumber: number }) => {
     if (!btnState.show || !currentNoteId) return;
@@ -74,6 +69,7 @@ export function useTaskDecisionModals(currentNoteId: string | null) {
         description: parsed.description,
         date: parsed.date,
         status: parsed.status,
+        supersedes: parsed.supersedes,
         participants: parsed.participants,
         approvedBy: parsed.approvedBy,
         tags: parsed.tags,
@@ -91,17 +87,14 @@ export function useTaskDecisionModals(currentNoteId: string | null) {
         description: updated.description,
         date: updated.date,
         status: updated.status,
+        supersedes: updated.supersedes,
         participants: updated.participants,
         approvedBy: updated.approvedBy,
         tags: updated.tags,
         relatedNotes: updated.relatedNotes,
       }
     );
-    if (currentNoteId) {
-      await selectNote(currentNoteId);
-    }
-    setDecisionModalData(null);
-  }, [currentNoteId, updateDecisionMetadata, selectNote]);
+  }, [updateDecisionMetadata]);
 
   return {
     taskModalData,

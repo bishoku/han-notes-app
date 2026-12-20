@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, Suspense } from 'react';
+import { DialogFailure, useDialogDraft } from '@/hooks/useDialogDraft';
+import React, { useState, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Check, Loader2, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -33,94 +34,59 @@ export const ExcalidrawEditorModal: React.FC<ExcalidrawEditorModalProps> = ({
   const { theme, language } = useUiStore();
   const isDarkTheme = theme !== 'light';
   const [excalidrawAPI, setExcalidrawAPI] = useState<any>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const isUpdatingRef = useRef(false);
-
-  // Sync initial scene data with Excalidraw API when API is initialized or initialData changes
-  useEffect(() => {
-    if (!isOpen || !excalidrawAPI) return;
-
-    if (initialData && initialData.elements) {
-      isUpdatingRef.current = true;
-      try {
-        excalidrawAPI.updateScene({
-          elements: initialData.elements || [],
-          appState: {
-            ...(initialData.appState || {}),
-            theme: isDarkTheme ? 'dark' : 'light',
-          },
-        });
-        if (initialData.files && Object.keys(initialData.files).length > 0) {
-          excalidrawAPI.addFiles(Object.values(initialData.files));
-        }
-      } catch (err) {
-        console.error('Failed to update Excalidraw scene:', err);
-      } finally {
-        isUpdatingRef.current = false;
-      }
-    }
-  }, [isOpen, excalidrawAPI, initialData, isDarkTheme]);
+  const [dirty, setDirty] = useState(false);
+  const baseline = React.useMemo(() =>
+    (initialData?.elements ?? []).map((item: {id:string; version:number}) => ({id:item.id, version:item.version})), [initialData]);
+  const guard = useDialogDraft({open:isOpen, dirty, close:onClose, save:excalidrawAPI ? handleSaveAndClose : undefined});
+  const isSaving = guard.blocked;
 
   if (!isOpen) return null;
 
-  const handleSaveAndClose = async () => {
-    if (!excalidrawAPI) {
-      onClose();
-      return;
-    }
+  async function handleSaveAndClose() {
+    const elements = excalidrawAPI.getSceneElements();
+    const appState = excalidrawAPI.getAppState();
+    const files = excalidrawAPI.getFiles();
 
-    setIsSaving(true);
-    try {
-      const elements = excalidrawAPI.getSceneElements();
-      const appState = excalidrawAPI.getAppState();
-      const files = excalidrawAPI.getFiles();
+    const sketchPayload = {
+      engine: 'excalidraw',
+      elements,
+      appState: {
+        viewBackgroundColor: appState.viewBackgroundColor,
+        currentItemFontFamily: appState.currentItemFontFamily,
+      },
+      files,
+    };
 
-      const sketchPayload = {
-        engine: 'excalidraw',
-        elements,
-        appState: {
-          viewBackgroundColor: appState.viewBackgroundColor,
-          currentItemFontFamily: appState.currentItemFontFamily,
-        },
-        files,
-      };
+    // 1. Export base transparent high-res PNG
+    const { exportToBlob } = await import('@excalidraw/excalidraw');
+    const rawBlob = await exportToBlob({
+      elements,
+      appState: {
+        ...appState,
+        exportWithDarkMode: isDarkTheme,
+        exportBackground: false,
+      },
+      files,
+      mimeType: 'image/png',
+      quality: 1,
+    }).catch(() => { throw new DialogFailure(t('drawingExportError')); });
 
-      // 1. Export base transparent high-res PNG
-      const { exportToBlob } = await import('@excalidraw/excalidraw');
-      const rawBlob = await exportToBlob({
-        elements,
-        appState: {
-          ...appState,
-          exportWithDarkMode: isDarkTheme,
-          exportBackground: false,
-        },
-        files,
-        mimeType: 'image/png',
-        quality: 1,
-      });
+    // 2. Embed sketch scene data directly into PNG tEXt chunk
+    const rawBuffer = await rawBlob.arrayBuffer();
+    const enrichedBytes = injectPngMetadata(rawBuffer, EXCALIDRAW_METADATA_KEYWORD, sketchPayload);
+    const pngBlob = new Blob([enrichedBytes as any], { type: 'image/png' });
 
-      // 2. Embed sketch scene data directly into PNG tEXt chunk
-      const rawBuffer = await rawBlob.arrayBuffer();
-      const enrichedBytes = injectPngMetadata(rawBuffer, EXCALIDRAW_METADATA_KEYWORD, sketchPayload);
-      const pngBlob = new Blob([enrichedBytes as any], { type: 'image/png' });
-
-      await onSave({ pngBlob });
-      onClose();
-    } catch (err) {
-      console.error('Failed to save Excalidraw sketch:', err);
-      onClose();
-    } finally {
-      setIsSaving(false);
-    }
-  };
+    await onSave({ pngBlob });
+  }
 
   return createPortal(
     <div
-      role="dialog"
+      role="dialog" ref={guard.root} inert={isSaving} aria-label={t("excalidrawEditorTitle")}
       aria-modal="true"
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm animate-in fade-in duration-150"
     >
       <div className="relative w-full h-full md:w-[96vw] md:h-[96vh] bg-white dark:bg-zinc-900 md:rounded-2xl overflow-hidden shadow-2xl md:border border-gray-200 dark:border-zinc-800 flex flex-col pt-safe pb-safe">
+        {guard.feedback}
         {/* Header */}
         <div className="flex items-center justify-between px-3 md:px-5 py-2 md:py-2.5 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-md border-b border-gray-200 dark:border-zinc-800 shrink-0 select-none">
           <div className="flex items-center gap-2">
@@ -136,15 +102,15 @@ export const ExcalidrawEditorModal: React.FC<ExcalidrawEditorModalProps> = ({
 
           <div className="flex items-center gap-2">
             <button
-              onClick={handleSaveAndClose}
-              disabled={isSaving}
+              onClick={guard.save}
+              disabled={isSaving || !excalidrawAPI}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-mac-accent hover:opacity-90 active:scale-95 text-white font-semibold text-xs rounded-xl shadow-xs transition-all cursor-pointer disabled:opacity-50"
             >
               {isSaving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
               <span>{t('saveAndClose')}</span>
             </button>
             <button
-              onClick={onClose}
+              onClick={guard.requestClose}
               className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
               title={t('close')}
             >
@@ -165,6 +131,13 @@ export const ExcalidrawEditorModal: React.FC<ExcalidrawEditorModalProps> = ({
           >
             <div style={{ height: '100%', width: '100%', position: 'relative' }}>
               <Excalidraw
+                onChange={(elements, state) => {
+                  const live = elements.filter(e => !e.isDeleted);
+                  const original = baseline;
+                  setDirty(live.length !== original.length || live.some((e,i) =>
+                    e.id !== original[i]?.id || e.version !== original[i]?.version) ||
+                    state.viewBackgroundColor !== (initialData?.appState?.viewBackgroundColor ?? '#ffffff'));
+                }}
                 excalidrawAPI={(api) => setExcalidrawAPI(api)}
                 initialData={initialData ? {
                   elements: initialData.elements || [],

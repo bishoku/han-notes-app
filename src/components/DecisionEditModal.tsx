@@ -1,3 +1,4 @@
+import { useChanged } from '@/hooks/useDialogDraft';
 import React, { useState, useEffect } from 'react';
 import { Calendar, User, Tag, AlignLeft, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -45,8 +46,8 @@ export const DecisionEditModal: React.FC<DecisionEditModalProps> = ({ decision, 
     loadDecisionRegistry();
   }, [loadDecisionRegistry]);
 
+  const dirty = useChanged([content, description, date, status, supersedes, participants, approvedBy, tags, relatedNotes]);
   const handleSubmit = async () => {
-    if (!content.trim()) return;
     await onSave({
       noteId: decision.noteId,
       lineNumber: decision.lineNumber,
@@ -64,10 +65,12 @@ export const DecisionEditModal: React.FC<DecisionEditModalProps> = ({ decision, 
 
   return (
     <EditModal
+      dirty={dirty}
+      source={decision}
+      kind="decision"
       icon={<ShieldCheck size={18} className="text-purple-600 dark:text-purple-400" />}
       title={t('editDecision')}
       accentClass="bg-purple-600 hover:bg-purple-700"
-      overflowClass="overflow-visible"
       onSubmit={handleSubmit}
       onClose={onClose}
     >

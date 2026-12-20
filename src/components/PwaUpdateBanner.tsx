@@ -1,3 +1,7 @@
+import { useChatDrafts } from '@/store/chatDrafts';
+import { useTranslation } from 'react-i18next';
+import { showToast } from '@/store/toastStore';
+import { hasEditorDialog } from '@/hooks/useDialogDraft';
 /**
  * PwaUpdateBanner — Self-contained PWA update detection + UI.
  * Uses the virtual:pwa-register/react hook internally.
@@ -14,6 +18,7 @@ function isTauri(): boolean {
 }
 
 export const PwaUpdateBanner: React.FC = () => {
+  const { t } = useTranslation();
   const inTauri = isTauri();
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -80,7 +85,12 @@ export const PwaUpdateBanner: React.FC = () => {
     <PwaUpdateToast
       show={needRefresh}
       onAccept={async () => {
-        if (await flushDraft()) await updateServiceWorker(true);
+        if (hasEditorDialog()) {
+          showToast(t('draftFinish'), { type: 'warning' });
+          return;
+        }
+        if (Object.keys(useChatDrafts.getState()).length && !window.confirm(t('reloadDrafts'))) return;
+        if (await flushDraft() && !hasEditorDialog()) await updateServiceWorker(true);
       }}
       onDismiss={() => setNeedRefresh(false)}
     />

@@ -1,3 +1,4 @@
+import { useDialogDraft } from '@/hooks/useDialogDraft';
 /**
  * InlineAiComposer.tsx — Interactive inline AI Ghostwriter / Paragraph Generator Modal.
  * Opens as a focused, centered modal with full RAG context to generate paragraphs,
@@ -31,7 +32,7 @@ export interface InlineAiSurroundingContext {
 interface InlineAiComposerProps {
   isOpen: boolean;
   onClose: () => void;
-  onInsertMarkdown: (text: string) => void;
+  onInsertMarkdown: (text: string) => Promise<void>;
   surroundingContext?: InlineAiSurroundingContext;
 }
 
@@ -55,7 +56,7 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -78,23 +79,6 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
     }
   }, [isOpen, epoch, surroundingContext?.noteId]);
 
-  // Handle escape to close
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        if (isStreaming) {
-          handleStop();
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isStreaming, onClose]);
-
-  if (!isOpen) return null;
-
   const handleStop = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -109,7 +93,7 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
     if (!settings.enabled || !workspaceId || !targetPrompt.trim() || isStreaming) return;
 
     setError(null);
-    setGeneratedText('');
+    // Keep the previous response until the first new chunk arrives.
     setReasoningText('');
     setIsThinking(false);
     setThinkingTimeMs(undefined);
@@ -179,21 +163,24 @@ export const InlineAiComposer: React.FC<InlineAiComposerProps> = ({
     }
   };
 
-  const handleApply = () => {
-    if (!workspaceId || epoch !== useAiStore.getState().epoch || !generatedText.trim()) return;
-    // Guaranteed pure & syntactically balanced markdown — auto-fixes unclosed fences, math, inline tokens
-    const { sanitized } = sanitizeAndFixMarkdown(generatedText);
-    if (sanitized) {
-      onInsertMarkdown(sanitized);
-      onClose();
-    }
-  };
+  const guard = useDialogDraft({
+    open: isOpen, dirty: !!(prompt || generatedText), close: onClose,
+    escape: isStreaming ? handleStop : undefined,
+    saveLabel: t('aiInlineInsert'),
+    save: !isStreaming && generatedText.trim() ? async () => {
+      if (!workspaceId || epoch !== useAiStore.getState().epoch) throw new Error('Workspace changed');
+      const { sanitized } = sanitizeAndFixMarkdown(generatedText);
+      if (!sanitized) return false;
+      await onInsertMarkdown(sanitized);
+    } : undefined,
+  });
+  if (!isOpen) return null;
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (generatedText && !isStreaming) {
-        handleApply();
+        guard.save();
       } else {
         handleGenerate();
       }
@@ -228,15 +215,11 @@ Example format:
 
   return createPortal(
     <div
-      onClick={(e) => {
-        if (!isStreaming && e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150 select-none"
     >
-      <div
-        ref={containerRef}
+      {guard.feedback}
+      <div role="dialog" aria-label={t('aiInlineTitle')} aria-modal="true" inert={guard.blocked}
+        ref={guard.root}
         className="w-full max-w-xl max-h-[88dvh] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-in zoom-in-95 duration-150 select-none text-xs"
       >
         {/* 1. Header */}
@@ -256,7 +239,7 @@ Example format:
           </div>
 
           <button
-            onClick={onClose}
+            onClick={guard.requestClose}
             className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
             title={t('close')}
           >
@@ -350,14 +333,14 @@ Example format:
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={onClose}
+                    onClick={guard.requestClose}
                     className="px-3 py-1.5 rounded-xl hover:bg-gray-100 dark:hover:bg-zinc-800 text-gray-600 dark:text-gray-400 font-medium text-xs transition-colors cursor-pointer"
                   >
                     {t('aiInlineCancel')}
                   </button>
 
                   <button
-                    onClick={handleApply}
+                    onClick={guard.save}
                     disabled={isStreaming || !generatedText.trim()}
                     className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-purple-600 to-mac-accent hover:from-purple-500 hover:to-mac-accent active:scale-95 text-white font-medium text-xs shadow-md shadow-purple-500/20 flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
                   >

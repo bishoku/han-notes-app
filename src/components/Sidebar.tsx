@@ -82,6 +82,7 @@ export const Sidebar: React.FC = () => {
       placeholder: t('enterNoteTitle'),
       onConfirm: async (val) => {
         const newId = await createNote(val, parentPath);
+        if (!newId) throw new Error('Create failed');
         setViewMode('notes');
         navigate(`/notes/${encodeURIComponent(newId)}`);
       },

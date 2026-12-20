@@ -1,3 +1,4 @@
+import { useDialogDraft } from '@/hooks/useDialogDraft';
 /**
  * EditorModalCoordinator.tsx — Centralized Modal & Popover Coordinator for Note Editor.
  * Decouples modal state, event subscriptions, and delete confirmation flows from MainEditor.
@@ -7,7 +8,9 @@ import { useTranslation } from 'react-i18next';
 import { eventBus } from '@/lib/eventBus';
 import { clearLivePreviewCaches } from '@/editor/LivePreviewPlugin';
 import { prepareSafeDocumentInsertion } from '@/utils/markdownSanitizer';
-import type { NoteInfo } from '@/store/noteStore';
+import { requireSavedDraft } from '@/store/editorDraft';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import { useNoteStore, type NoteInfo } from '@/store/noteStore';
 
 // Modals
 import { TaskEditModal, type TaskEditData } from '@/components/TaskEditModal';
@@ -48,7 +51,7 @@ interface EditorModalCoordinatorProps {
   diagramModalOpen: boolean;
   setDiagramModalOpen: (open: boolean) => void;
   diagramInitialMetadata?: any;
-  handleSaveDiagram: (meta: any) => void;
+  handleSaveDiagram: (meta: any) => Promise<void>;
   excalidrawModalOpen: boolean;
   setExcalidrawModalOpen: (open: boolean) => void;
   sketchInitialData?: any;
@@ -88,6 +91,34 @@ export const EditorModalCoordinator: React.FC<EditorModalCoordinatorProps> = ({
 }) => {
   const { t } = useTranslation();
   const { theme, language } = useUiStore();
+
+  // The iframe does not expose a dirty flag. Treat an explicit close as potentially destructive.
+  const yada = useDialogDraft({open:diagramModalOpen, dirty:true, close:() => setDiagramModalOpen(false)});
+  React.useEffect(() => {
+    if (!diagramModalOpen) return;
+    function protect(event: MouseEvent) {
+      const el = event.target;
+      if (!(el instanceof Element)) return;
+      if (el.matches('.yada-modal-overlay')) event.stopImmediatePropagation();
+      if (el.closest('.yada-modal-close-btn')) {
+        event.stopImmediatePropagation();
+        yada.requestClose();
+      }
+    }
+    function verifySender(event: MessageEvent) {
+      if (!['READY','SAVE_DIAGRAM','CLOSE_DIAGRAM'].includes(event.data?.type)) return;
+      const frame = document.querySelector<HTMLIFrameElement>('.yada-modal-overlay iframe');
+      if (!frame || event.source !== frame.contentWindow || event.origin !== new URL(frame.src).origin) {
+        event.stopImmediatePropagation();
+      }
+    }
+    window.addEventListener('message', verifySender, true);
+    window.addEventListener('click', protect, true);
+    return () => {
+      window.removeEventListener('click', protect, true);
+      window.removeEventListener('message', verifySender, true);
+    };
+  });
 
   // Fullscreen Media & Web Modals
   const [fullscreenMedia, setFullscreenMedia] = useState<FullscreenMediaData | null>(null);
@@ -154,30 +185,6 @@ export const EditorModalCoordinator: React.FC<EditorModalCoordinatorProps> = ({
     };
   }, [currentNoteId, inlineAiState.isOpen, inlineAiState.lineFrom, otherNotes, editorRef]);
 
-  const handleInsertInlineAiMarkdown = useCallback((text: string) => {
-    if (!editorRef.current) return;
-    const view = editorRef.current;
-    const doc = view.state.doc;
-    const targetPos = inlineAiState.lineFrom || 0;
-
-    const { safeFrom, safeInsertText } = prepareSafeDocumentInsertion(
-      doc.toString(),
-      targetPos,
-      text
-    );
-
-    if (safeInsertText) {
-      clearLivePreviewCaches();
-      view.dispatch({
-        changes: { from: safeFrom, insert: safeInsertText },
-        selection: { anchor: safeFrom + safeInsertText.length },
-        scrollIntoView: true,
-      });
-      view.focus();
-    }
-    setInlineAiState((prev) => ({ ...prev, isOpen: false }));
-  }, [editorRef, inlineAiState.lineFrom, setInlineAiState]);
-
   // Event bus and window event listeners
   useEffect(() => {
     const unbindMedia = eventBus.on('modal:open-media-fullscreen', (payload) => setFullscreenMedia(payload));
@@ -193,7 +200,7 @@ export const EditorModalCoordinator: React.FC<EditorModalCoordinatorProps> = ({
       })
     );
     const unbindDeleteMermaid = eventBus.on('modal:request-delete-mermaid', (payload) => setConfirmDeleteMermaid(payload));
-    const unbindCode = eventBus.on('modal:edit-code-block', (payload) => setCodeModalData({ isOpen: true, ...payload }));
+    const unbindCode = eventBus.on('modal:edit-code-block', (payload) => setCodeModalData({ isOpen: true, initialCode:payload.code, initialLang:payload.lang, from:payload.from, to:payload.to }));
     const unbindDeleteCode = eventBus.on('modal:request-delete-code-block', (payload) => setConfirmDeleteCodeBlock(payload));
     const unbindEmbed = eventBus.on('modal:edit-embed', (payload) =>
       setEmbedModalData({
@@ -342,88 +349,55 @@ export const EditorModalCoordinator: React.FC<EditorModalCoordinatorProps> = ({
     setConfirmDeleteEmbed(null);
   }, [confirmDeleteEmbed, editorRef]);
 
-  const handleSaveEmbed = useCallback((payload: EmbedSavePayload) => {
-    if (!editorRef.current) return;
+  const activeBlock = codeModalData.isOpen ? codeModalData
+    : mermaidModalData.isOpen ? mermaidModalData : embedModalData.isOpen ? embedModalData : inlineAiState.isOpen ? inlineAiState : null;
+  const target = useRef<{ workspace: string | null; note: string; doc: string; head: number } | null>(null);
+  const boundBlock = useRef<typeof activeBlock>(null);
+  React.useLayoutEffect(() => {
+    if (boundBlock.current === activeBlock) return;
+    boundBlock.current = activeBlock;
     const view = editorRef.current;
-    clearLivePreviewCaches();
+    target.current = activeBlock && view && currentNoteId ? {
+      workspace: useWorkspaceStore.getState().activeWorkspaceId, note: currentNoteId,
+      doc: view.state.doc.toString(), head: inlineAiState.isOpen ? inlineAiState.lineFrom ?? 0 : view.state.selection.main.head,
+    } : null;
+    // Never rebind an open form to another note.
+  }, [activeBlock, editorRef, currentNoteId, inlineAiState.isOpen, inlineAiState.lineFrom]);
 
-    const heightParam = payload.height ? `|height=${payload.height}` : '';
-    if (payload.from !== undefined && payload.to !== undefined) {
-      let insertText = `\`\`\`embed${heightParam}\n${payload.url}\n\`\`\``;
-      const doc = view.state.doc;
-      const line = doc.lineAt(payload.from);
-      let toPos = payload.to;
-      if (toPos < doc.length && doc.sliceString(toPos, toPos + 1) === '\n') {
-        toPos += 1;
-        insertText += '\n';
-      }
-      view.dispatch({ changes: { from: line.from, to: toPos, insert: insertText } });
-    } else {
-      const head = view.state.selection.main.head;
-      const docText = view.state.doc.toString();
-      const rawSnippet = `\`\`\`embed${heightParam}\n${payload.url}\n\`\`\``;
-      const { safeFrom, safeInsertText } = prepareSafeDocumentInsertion(docText, head, rawSnippet);
-      view.dispatch({
-        changes: { from: safeFrom, insert: safeInsertText },
-        selection: { anchor: safeFrom + safeInsertText.length },
-      });
-    }
-    setEmbedModalData({ isOpen: false });
-  }, [editorRef]);
-
-  const handleSaveMermaid = useCallback((payload: MermaidSavePayload) => {
-    if (!editorRef.current) return;
+  async function saveBlock(payload: { from?: number; to?: number }, block: string, embed = false) {
+    const original = target.current;
+    await requireSavedDraft();
     const view = editorRef.current;
-    clearLivePreviewCaches();
-
-    if (payload.from !== undefined && payload.to !== undefined) {
-      const widthParam = payload.width ? `|width=${payload.width}` : '';
-      let insertText = '```mermaid' + widthParam + '\n' + payload.code + '\n```';
-      const doc = view.state.doc;
-      const line = doc.lineAt(payload.from);
-      let toPos = payload.to;
-      if (toPos < doc.length && doc.sliceString(toPos, toPos + 1) === '\n') {
-        toPos += 1;
-        insertText += '\n';
-      }
-      view.dispatch({ changes: { from: line.from, to: toPos, insert: insertText } });
-    } else {
-      const widthParam = payload.width ? `|width=${payload.width}` : '';
-      const insertText = '\n```mermaid' + widthParam + '\n' + payload.code + '\n```\n';
-      const head = view.state.selection.main.head;
-      view.dispatch({
-        changes: { from: head, insert: insertText },
-        selection: { anchor: head + insertText.length },
-      });
+    const note = useNoteStore.getState();
+    if (!original || !view || original.note !== note.currentNoteId ||
+        original.workspace !== useWorkspaceStore.getState().activeWorkspaceId ||
+        view.state.doc.toString() !== original.doc ||
+        note.currentNoteContent.replace(/\r\n?/g, '\n') !== original.doc) {
+      throw new Error('The source document has changed');
     }
-    setMermaidModalData({ isOpen: false });
-  }, [editorRef]);
-
-  const handleSaveCode = useCallback((payload: CodeSavePayload) => {
-    if (!editorRef.current) return;
-    const view = editorRef.current;
-    clearLivePreviewCaches();
-
+    let from = original.head;
+    let to = from;
+    let insert = '\n' + block + '\n';
     if (payload.from !== undefined && payload.to !== undefined) {
-      let insertText = '```' + (payload.lang || '') + '\n' + payload.code + '\n```';
-      const doc = view.state.doc;
-      const line = doc.lineAt(payload.from);
-      let toPos = payload.to;
-      if (toPos < doc.length && doc.sliceString(toPos, toPos + 1) === '\n') {
-        toPos += 1;
-        insertText += '\n';
-      }
-      view.dispatch({ changes: { from: line.from, to: toPos, insert: insertText } });
-    } else {
-      const insertText = '\n```' + (payload.lang || '') + '\n' + payload.code + '\n```\n';
-      const head = view.state.selection.main.head;
-      view.dispatch({
-        changes: { from: head, insert: insertText },
-        selection: { anchor: head + insertText.length },
-      });
+      from = view.state.doc.lineAt(payload.from).from;
+      to = payload.to;
+      insert = block;
+    } else if (embed) {
+      const safe = prepareSafeDocumentInsertion(original.doc, from, block);
+      from = to = safe.safeFrom;
+      insert = safe.safeInsertText;
     }
-    setCodeModalData({ isOpen: false });
-  }, [editorRef]);
+    const text = original.doc.slice(0, from) + insert + original.doc.slice(to);
+    // Checked write first. DraftCodeMirror applies the changed span after success.
+    clearLivePreviewCaches();
+    await note.updateNote(text, original.note);
+  }
+
+  const handleSaveCode = (p: CodeSavePayload) => saveBlock(p, '```' + (p.lang || '') + '\n' + p.code + '\n```');
+  const handleSaveMermaid = (p: MermaidSavePayload) =>
+    saveBlock(p, '```mermaid' + (p.width ? '|width=' + p.width : '') + '\n' + p.code + '\n```');
+  const handleSaveEmbed = (p: EmbedSavePayload) =>
+    saveBlock(p, '```embed' + (p.height ? '|height=' + p.height : '') + '\n' + p.url + '\n```', true);
 
   return (
     <>
@@ -443,16 +417,14 @@ export const EditorModalCoordinator: React.FC<EditorModalCoordinatorProps> = ({
         />
       )}
 
+      {yada.feedback}
       {/* Diagrams & Sketches Modals */}
       <Suspense fallback={null}>
         {diagramModalOpen && (
           <YadaEditorModal
             isOpen={diagramModalOpen}
-            onClose={() => setDiagramModalOpen(false)}
-            onSave={(payload) => {
-              handleSaveDiagram(payload);
-              setDiagramModalOpen(false);
-            }}
+            onClose={yada.requestClose}
+            onSave={payload => void yada.commit(() => handleSaveDiagram(payload))}
             initialMetadata={diagramInitialMetadata}
             theme={theme === 'light' ? 'light' : 'dark'}
             lang={language}
@@ -580,7 +552,7 @@ export const EditorModalCoordinator: React.FC<EditorModalCoordinatorProps> = ({
       <InlineAiComposer
         isOpen={inlineAiState.isOpen}
         onClose={() => setInlineAiState((prev) => ({ ...prev, isOpen: false }))}
-        onInsertMarkdown={handleInsertInlineAiMarkdown}
+        onInsertMarkdown={text => saveBlock({}, text, true)}
         surroundingContext={inlineAiContext}
       />
     </>

@@ -59,6 +59,8 @@ export const DecisionsView: React.FC = () => {
         description: updated.description,
         date: updated.date,
         status: updated.status,
+        supersedes: updated.supersedes,
+        relatedNotes: updated.relatedNotes,
         participants: updated.participants,
         approvedBy: updated.approvedBy,
         tags: updated.tags,

@@ -88,6 +88,7 @@ export interface ParsedDecision {
   description: string | null;
   date: string | null;
   status: string;
+  supersedes?: string;
   participants: string[];
   approvedBy: string[];
   tags: string[];
@@ -117,6 +118,7 @@ export function parseDecisionLineText(lineText: string): ParsedDecision {
     content,
     description: metadata.description || null,
     date: metadata.date || null,
+    supersedes: metadata.supersedes,
     status: metadata.status || 'approved',
     participants: metadata.participants || [],
     approvedBy: metadata.approved_by || [],

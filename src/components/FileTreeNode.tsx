@@ -209,6 +209,7 @@ export const FileTreeNode: React.FC<FileTreeNodeProps> = React.memo(({ node, lev
         placeholder: t('enterNoteTitle'),
         onConfirm: async (title) => {
           const newId = await createNote(title, node.is_dir ? node.relative_path : '');
+          if (!newId) throw new Error('Create failed');
           setViewMode('notes');
           navigate(`/notes/${encodeURIComponent(newId)}`);
         }

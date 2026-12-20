@@ -1,3 +1,4 @@
+import { hasEditorDialog } from '@/hooks/useDialogDraft';
 import { panelLayout } from './panelLayout';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useDraftLifecycle } from '@/hooks/useDraftLifecycle';
@@ -128,7 +129,7 @@ export const MainLayout: React.FC = () => {
   // ── Global Keyboard Shortcuts (Cmd+K, Cmd+S, Cmd+N, Cmd+\, Cmd+,, Cmd+Shift+E) ──
   useEffect(() => {
     const handleGlobalKeyDown = async (e: KeyboardEvent) => {
-      if (startup !== 'ready') return;
+      if (startup !== 'ready' || e.defaultPrevented || e.isComposing || hasEditorDialog() || document.querySelector('[aria-modal=true]')) return;
       const isMod = e.metaKey || e.ctrlKey;
       if (!isMod) return;
 

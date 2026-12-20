@@ -54,35 +54,32 @@ export const useDecisionStore = create<DecisionState>((set, get) => ({
   },
 
   updateDecisionMetadata: async (noteId, lineNumber, content, metadata) => {
+    await requireSavedDraft();
+    await storage.updateDecisionMetadata(
+      noteId,
+      lineNumber,
+      content,
+      metadata.description || null,
+      metadata.date || null,
+      metadata.status || 'approved',
+      metadata.supersedes || null,
+      metadata.participants || [],
+      metadata.approvedBy || [],
+      metadata.tags || [],
+      metadata.relatedNotes || [],
+    );
+    await get().loadDecisions();
+
+    // Update graph store with the new content of the note
     try {
-      await requireSavedDraft();
-      await storage.updateDecisionMetadata(
-        noteId,
-        lineNumber,
-        content,
-        metadata.description || null,
-        metadata.date || null,
-        metadata.status || 'approved',
-        metadata.supersedes || null,
-        metadata.participants || [],
-        metadata.approvedBy || [],
-        metadata.tags || [],
-        metadata.relatedNotes || [],
-      );
-      await get().loadDecisions();
-
-      // Update graph store with the new content of the note
-      try {
-        const updatedContent = await storage.readNote(noteId);
-        useGraphStore.getState().updateNoteContent(noteId, updatedContent);
-      } catch (e) {
-        console.error("Failed to update graph content for note:", e);
-      }
-
-      // Refresh editor content if updated note is currently open
-      await useNoteStore.getState().refreshCurrentNote();
+      const updatedContent = await storage.readNote(noteId);
+      useGraphStore.getState().updateNoteContent(noteId, updatedContent);
     } catch (e) {
-      console.error("Failed to update decision metadata:", e);
+      console.error("Failed to update graph content for note:", e);
     }
+
+    // Refresh editor content if updated note is currently open
+    await useNoteStore.getState().refreshCurrentNote();
+
   }
 }));

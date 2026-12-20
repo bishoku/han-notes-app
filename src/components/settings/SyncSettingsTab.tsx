@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { syncStorageAdapter } from '@/services/sync/syncStorageAdapter';
 
-export const SyncSettingsTab: React.FC = () => {
+export const SyncSettingsTab: React.FC<{onPending: (state:{dirty:boolean; busy:boolean}) => void}> = ({onPending}) => {
   const { t } = useTranslation();
   const {
     openModal,
@@ -28,8 +28,15 @@ export const SyncSettingsTab: React.FC = () => {
   const [saved, setSaved] = useState(false);
   const [cleared, setCleared] = useState(false);
 
+  const changed = urlInput !== customSignalingUrl;
+  React.useEffect(() => {
+    onPending({dirty: changed, busy: false});
+    return () => onPending({dirty:false, busy:false});
+  }, [changed, onPending]);
+
   const handleSaveUrl = (e: React.FormEvent) => {
     e.preventDefault();
+    setUrlInput(urlInput.trim() || DEFAULT_SIGNALING_URL);
     setCustomSignalingUrl(urlInput.trim() || DEFAULT_SIGNALING_URL);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);

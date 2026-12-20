@@ -85,6 +85,7 @@ export function handleEditorMouseDown(event: MouseEvent, view: EditorView): bool
         handleHeadingScroll(targetNote.id);
       } else {
         createNote(cleanTitle).then((newId) => {
+          if (!newId) return;
           window.location.hash = `/notes/${encodeURIComponent(newId)}`;
         });
       }

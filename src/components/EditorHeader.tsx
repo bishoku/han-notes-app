@@ -1,3 +1,4 @@
+import { showToast } from '@/store/toastStore';
 import { SaveStatus } from './editor/SaveStatus';
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -117,7 +118,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
     const trimmed = titleDraft.trim();
     if (!trimmed || trimmed === noteTitle) return;
     const relPath = currentNoteId.endsWith('.md') ? currentNoteId : `${currentNoteId}.md`;
-    await renameNode(relPath, trimmed);
+    try {
+      await renameNode(relPath, trimmed);
+    } catch {
+      setIsRenamingTitle(true);
+      showToast(t('draftSaveError'), {type:'error'});
+      requestAnimationFrame(() => titleInputRef.current?.focus());
+    }
   };
 
   const handleFolderBreadcrumbClick = () => {

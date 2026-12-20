@@ -1,3 +1,4 @@
+import { showToast } from '@/store/toastStore';
 /**
  * WebClipperModal.tsx — User onboarding and installation modal for the
  * Web Clipper Bookmarklet. Allows dragging to browser bookmarks or copying code.
@@ -50,8 +51,8 @@ export const WebClipperModal: React.FC<WebClipperModalProps> = ({ isOpen, onClos
       await navigator.clipboard.writeText(bookmarkletHref);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error('Kopyalama başarısız:', err);
+    } catch {
+      showToast(t('aiCopyFailed'), {type:'error'});
     }
   };
 
@@ -60,8 +61,8 @@ export const WebClipperModal: React.FC<WebClipperModalProps> = ({ isOpen, onClos
       await navigator.clipboard.writeText(rawScript);
       setCopiedRaw(true);
       setTimeout(() => setCopiedRaw(false), 2000);
-    } catch (err) {
-      console.error('Kopyalama başarısız:', err);
+    } catch {
+      showToast(t('aiCopyFailed'), {type:'error'});
     }
   };
 

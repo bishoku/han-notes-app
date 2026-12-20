@@ -1,3 +1,5 @@
+import { showToast } from '@/store/toastStore';
+import i18n from '@/i18n';
 /**
  * WebClipperSettingsTab.tsx — Settings panel section for Web Clipper.
  * Displays the bookmarklet installation link, instructions, and features.
@@ -28,8 +30,8 @@ export const WebClipperSettingsTab: React.FC = () => {
       await navigator.clipboard.writeText(bookmarkletHref);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error('Kopyalama başarısız:', err);
+    } catch {
+      showToast(i18n.t('aiCopyFailed'), {type:'error'});
     }
   };
 

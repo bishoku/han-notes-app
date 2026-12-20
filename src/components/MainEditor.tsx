@@ -121,7 +121,7 @@ export const MainEditor: React.FC = () => {
     sketchInitialData,
     openExcalidrawEditor,
     handleSaveSketch,
-  } = useDiagramManager(currentNoteId, insertText, editorRef);
+  } = useDiagramManager(currentNoteId, editorRef);
 
   // 3. Task & Decision Modals Hook
   const {
