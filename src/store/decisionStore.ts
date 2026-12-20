@@ -1,3 +1,4 @@
+import { requireSavedDraft } from '@/store/editorDraft';
 import { create } from 'zustand';
 import { storage } from '@/services/storage';
 import type { DecisionInfo, DecisionRegistry } from '@/services/storage';
@@ -54,6 +55,7 @@ export const useDecisionStore = create<DecisionState>((set, get) => ({
 
   updateDecisionMetadata: async (noteId, lineNumber, content, metadata) => {
     try {
+      await requireSavedDraft();
       await storage.updateDecisionMetadata(
         noteId,
         lineNumber,

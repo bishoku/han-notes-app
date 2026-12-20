@@ -1319,3 +1319,14 @@ html, body {
   display: flex;
   flex-direction: column;
 }
+/* Search marks never change the text metrics or selection. */
+.han-match, .han-passage {
+  color: inherit;
+  border-radius: 3px;
+  background-color: rgb(250 190 35 / 42%);
+  box-shadow: inset 0 -1px rgb(210 135 0 / 65%);
+}
+.han-passage {
+  background-color: rgb(168 85 247 / 20%);
+  box-shadow: inset 0 -1px rgb(168 85 247 / 55%);
+}

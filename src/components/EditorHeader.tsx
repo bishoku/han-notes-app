@@ -1,3 +1,4 @@
+import { SaveStatus } from './editor/SaveStatus';
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -416,6 +417,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
         </div>
       </div>
 
+      <SaveStatus compact />
       {/* ── Desktop Right Side: Mode Switcher, Font Size (a/A/A), History, Right Panel ── */}
       <div className="flex max-md:invisible max-md:w-0 max-md:overflow-hidden items-center gap-1.5 shrink-0">
         {/* Editor Mode Segmented Control: Önizleme vs Ham Metin */}

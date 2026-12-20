@@ -1,3 +1,4 @@
+import { requireSavedDraft } from '@/store/editorDraft';
 import { create } from 'zustand';
 import { storage } from '@/services/storage';
 import type { TaskInfo, TaskRegistry } from '@/services/storage';
@@ -57,6 +58,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
 
   toggleTask: async (noteId, lineNumber, completed) => {
     try {
+      await requireSavedDraft();
       await storage.toggleTask(noteId, lineNumber, completed);
       await get().loadTasks();
       
@@ -73,6 +75,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         ? metadata.assignees 
         : (metadata.assignee ? [metadata.assignee] : []);
 
+      await requireSavedDraft();
       await storage.updateTaskMetadata(
         noteId,
         lineNumber,

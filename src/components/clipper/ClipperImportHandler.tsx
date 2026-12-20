@@ -15,7 +15,6 @@ import { useNavigate } from 'react-router-dom';
 import { convertHtmlToMarkdown, sanitizeNoteTitle } from '@/services/clipper/webClipperService';
 import { useNoteStore } from '@/store/noteStore';
 import { storage } from '@/services/storage';
-import { eventBus } from '@/lib/eventBus';
 import { WebClipperModal } from './WebClipperModal';
 import {
   Globe,
@@ -163,23 +162,12 @@ export const ClipperImportHandler: React.FC = () => {
         await storage.writeNote(cleanId, clipResult.markdown);
         await useNoteStore.getState().loadVault();
 
-        // Update noteStore immediately with full content
-        useNoteStore.setState({
-          currentNoteId: cleanId,
-          currentNoteContent: clipResult.markdown,
-          activeFolderPath: '',
-        });
-
-        // Fire reload events so editor instances synchronize immediately
-        eventBus.emit('note:reloaded', { noteId: cleanId, content: clipResult.markdown });
+        await useNoteStore.getState().selectNote(cleanId, true);
         window.dispatchEvent(
           new CustomEvent('han-note-content-reloaded', {
             detail: { noteId: cleanId, content: clipResult.markdown },
           })
         );
-
-        // Force note selection and backlink indexing
-        await useNoteStore.getState().selectNote(cleanId, true);
 
         setImportedTitle(finalTitle);
         setImportedNoteId(cleanId);

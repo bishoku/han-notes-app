@@ -1,3 +1,4 @@
+import { requireSavedDraft } from '@/store/editorDraft';
 /**
  * WebRTC P2P DataChannel Synchronization Service.
  * 
@@ -7,7 +8,6 @@
  * Ephemeral signaling: WebSocket is terminated the moment DataChannel is open.
  */
 import { useNoteStore } from '@/store/noteStore';
-import { eventBus } from '@/lib/eventBus';
 import { clearFileTextCache } from '@/services/storage/browser/fileOps';
 import { clearImageCache } from '@/services/storage/browser/assetManager';
 import { encryptPayload, decryptPayload, bytesToBase64, base64ToBytes } from './crypto';
@@ -360,8 +360,7 @@ export class WebRtcSyncService {
       direction: 'bidirectional',
     });
 
-    eventBus.emit('note:flush-save');
-    await new Promise((r) => setTimeout(r, 50));
+    await requireSavedDraft();
 
     let remoteManifest: SyncManifest;
     let localManifest: SyncManifest;

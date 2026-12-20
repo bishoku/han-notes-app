@@ -7,7 +7,7 @@
 import React, { useEffect, useRef } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { PwaUpdateToast } from './PwaUpdateToast';
-import { eventBus } from '@/lib/eventBus';
+import { flushDraft } from '@/store/editorDraft';
 
 function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -79,11 +79,8 @@ export const PwaUpdateBanner: React.FC = () => {
   return (
     <PwaUpdateToast
       show={needRefresh}
-      onAccept={() => {
-        eventBus.emit('note:flush-save');
-        setTimeout(() => {
-          updateServiceWorker(true);
-        }, 50);
+      onAccept={async () => {
+        if (await flushDraft()) await updateServiceWorker(true);
       }}
       onDismiss={() => setNeedRefresh(false)}
     />

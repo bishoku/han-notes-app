@@ -1,3 +1,9 @@
+import { SearchModelPicker } from './SearchModelPicker';
+import { SearchText } from './SearchText';
+import { useGraphStore } from '@/store/graphStore';
+import { useAiStore } from '@/store/aiStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import { requestSearchLine } from '@/hooks/useEditorPosition';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -46,7 +52,10 @@ export const SearchView: React.FC = () => {
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
   const [isSemanticLoading, setIsSemanticLoading] = useState(false);
 
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const cache = useGraphStore(s => s.noteContentsCache);
+  const settings = useAiStore(s => s.settings);
+  const workspace = useWorkspaceStore(s => s.activeWorkspaceId);
+  const [semanticFailed, setSemanticFailed] = useState(false);
   const globalSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Extract unique folders and tags for faceted filtering (memoized)
@@ -87,9 +96,7 @@ export const SearchView: React.FC = () => {
 
   // Progressive Two-Stage Hybrid Search
   useEffect(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
+    setSemanticFailed(false);
 
     const trimmed = inputQuery.trim();
     if (!trimmed) {
@@ -113,60 +120,26 @@ export const SearchView: React.FC = () => {
       return;
     }
 
-    // Stage 1: Instant in-memory search
-    const instantHits = hybridSearchService.searchKeywordOnly(trimmed, filterType);
-    setResults(instantHits);
-    setSelectedResultId((prev) => {
-      if (prev && instantHits.some((m) => m.id === prev)) return prev;
-      return instantHits[0]?.id || null;
-    });
+    const controller = new AbortController();
+    setResults([]);
+    setIsSemanticLoading(false);
 
-    // Stage 2: Debounced vector search (only if query >= 3 chars)
-    if (trimmed.length < 3 || filterType === 'tasks' || filterType === 'decisions' || filterType === 'tags') {
+    void hybridSearchService.search(trimmed, filterType, { folder: selectedFolder, tag: selectedTag }, controller.signal, (hits, loading) => {
+      setSelectedResultId(prev => hits.find(h => h.id === prev)?.id ?? hits[0]?.id ?? null);
+      setResults(hits);
+      setIsSemanticLoading(loading);
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setSemanticFailed(true);
       setIsSemanticLoading(false);
-      return;
-    }
-
-    const abortController = new AbortController();
-    abortControllerRef.current = abortController;
-
-    const timer = setTimeout(async () => {
-      setIsSemanticLoading(true);
-      try {
-        const { results: searchHits, isSemanticDone } = await hybridSearchService.search(
-          trimmed,
-          filterType,
-          abortController.signal
-        );
-        if (!abortController.signal.aborted) {
-          setResults(searchHits);
-          setSelectedResultId((prev) => {
-            if (prev && searchHits.some((m) => m.id === prev)) return prev;
-            return searchHits[0]?.id || null;
-          });
-          setIsSemanticLoading(!isSemanticDone);
-        }
-      } catch (err: any) {
-        if (err.name !== 'AbortError') {
-          console.error('Search error in SearchView:', err);
-        }
-      } finally {
-        if (!abortController.signal.aborted) {
-          setIsSemanticLoading(false);
-        }
-      }
-    }, 220);
-
-    return () => {
-      clearTimeout(timer);
-      abortController.abort();
-    };
-  }, [inputQuery, filterType, notes]);
+    });
+    return () => controller.abort();
+  }, [cache, workspace, settings, selectedFolder, selectedTag, inputQuery, filterType, notes]);
 
   // Apply folder & tag facet filters (memoized)
   const filteredResults = useMemo(() => {
     return results.filter((item) => {
-      if (selectedFolder && !item.path.startsWith(selectedFolder)) {
+      if (selectedFolder && !item.path.startsWith(selectedFolder + '/')) {
         return false;
       }
       if (selectedTag) {
@@ -183,7 +156,9 @@ export const SearchView: React.FC = () => {
     return filteredResults.find((r) => r.id === selectedResultId) || filteredResults[0] || null;
   }, [filteredResults, selectedResultId]);
 
-  const handleOpenNote = useCallback((noteId: string) => {
+  const handleOpenNote = useCallback((item: SearchMatchItem) => {
+    const { noteId } = item;
+    requestSearchLine(item);
     selectNote(noteId);
     setViewMode('notes');
     navigate(`/notes/${encodeURIComponent(noteId)}`);
@@ -258,6 +233,8 @@ export const SearchView: React.FC = () => {
             </button>
           )}
         </div>
+
+        <SearchModelPicker />
 
         {/* Filter Type Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto">
@@ -369,16 +346,14 @@ export const SearchView: React.FC = () => {
                 {t('searchNoResults')}
               </h4>
               <p className="text-xs text-gray-400 max-w-sm">
-                {t('searchNoResultsDesc')}
+                {t(semanticFailed ? 'semanticFailed' : filterType === 'semantic' && !settings.semanticEnabled ? 'semanticDisabled' : 'searchNoResultsDesc')}
               </p>
             </div>
           ) : (
             filteredResults.map((item) => {
               const isSelected = selectedItem?.id === item.id;
               const hasSimilarity = typeof item.similarityScore === 'number';
-              const similarityPercent = hasSimilarity
-                ? Math.round(item.similarityScore! * 100)
-                : null;
+
 
               return (
                 <div
@@ -386,10 +361,10 @@ export const SearchView: React.FC = () => {
                   onClick={() => {
                     setSelectedResultId(item.id);
                     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-                      handleOpenNote(item.noteId);
+                      handleOpenNote(item);
                     }
                   }}
-                  onDoubleClick={() => handleOpenNote(item.noteId)}
+                  onDoubleClick={() => handleOpenNote(item)}
                   className={`p-3.5 rounded-2xl transition-all cursor-pointer flex flex-col gap-1.5 border ${
                     isSelected
                       ? 'bg-purple-500/10 dark:bg-purple-500/15 border-purple-500/40 shadow-xs'
@@ -426,7 +401,7 @@ export const SearchView: React.FC = () => {
 
                       <div className="flex flex-col min-w-0">
                         <span className="font-bold text-xs text-gray-900 dark:text-gray-100 truncate">
-                          {item.title}
+                          <SearchText text={item.title} terms={item.matchedKeywords} />
                         </span>
                         <span className="text-[10px] text-gray-400 font-mono truncate">
                           {item.path}
@@ -436,25 +411,12 @@ export const SearchView: React.FC = () => {
 
                     {/* Similarity Badge & Open Button */}
                     <div className="flex items-center gap-2 shrink-0">
-                      {similarityPercent !== null && (
-                        <span
-                          className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-lg flex items-center gap-1 ${
-                            similarityPercent >= 80
-                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                              : similarityPercent >= 60
-                              ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400'
-                              : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-gray-400'
-                          }`}
-                        >
-                          <Sparkles size={10} />
-                          %{similarityPercent}
-                        </span>
-                      )}
+                       {hasSimilarity && <span className="text-xs text-purple-500">{t('searchSemanticMatch')}</span>}
 
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleOpenNote(item.noteId);
+                          handleOpenNote(item);
                         }}
                         className="p-1.5 rounded-lg bg-black/5 dark:bg-white/5 hover:bg-mac-accent hover:text-white text-gray-500 transition-colors cursor-pointer"
                         title={t('searchHintOpen')}
@@ -474,7 +436,7 @@ export const SearchView: React.FC = () => {
                   {/* Snippet */}
                   {item.snippet && (
                     <p className="text-[11px] text-gray-600 dark:text-gray-300 pl-9 line-clamp-2 leading-relaxed">
-                      {item.snippet}
+                      <SearchText text={item.snippet} terms={item.matchedKeywords} semantic={item.matchType === 'semantic'} />
                     </p>
                   )}
 
@@ -507,7 +469,8 @@ export const SearchView: React.FC = () => {
             targetSnippet={selectedItem?.snippet}
             matchedKeywords={selectedItem?.matchedKeywords}
             lineNumber={selectedItem?.lineNumber}
-            onOpenNote={handleOpenNote}
+            semantic={selectedItem?.matchType === 'semantic'}
+            onOpenNote={() => selectedItem && handleOpenNote(selectedItem)}
           />
         </div>
       </div>

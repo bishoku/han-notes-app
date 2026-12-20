@@ -63,7 +63,7 @@ export const MindmapView: React.FC = () => {
   useEffect(() => {
     const currentNotes = useNoteStore.getState().notes;
     if (currentNotes.length > 0) {
-      buildFullGraph(currentNotes, true);
+      buildFullGraph(currentNotes, false);
     }
   }, [buildFullGraph]);
 

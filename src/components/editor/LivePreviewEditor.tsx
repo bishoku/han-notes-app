@@ -1,13 +1,15 @@
+import { searchMark } from '@/editor/searchMark';
+import { useEditorPosition } from '@/hooks/useEditorPosition';
 /**
  * LivePreviewEditor.tsx — Rich interactive WYSIWYG Live Preview editor.
  * Features live table widgets, mermaid diagrams, resizable images, interactive
  * task checkboxes, decision badges, floating block menus, slash commands, and bubble menus.
  */
 import React, { useRef, useMemo, useCallback, useEffect, useState } from 'react';
-import CodeMirror from '@uiw/react-codemirror';
+import { DraftCodeMirror } from './DraftCodeMirror';
 import { EditorView, keymap, highlightActiveLine } from '@codemirror/view';
-import { markdown, markdownLanguage, markdownKeymap } from '@codemirror/lang-markdown';
-import { languages } from '@codemirror/language-data';
+import { markdownKeymap } from '@codemirror/lang-markdown';
+import { markdownSupport } from '@/editor/markdownSupport';
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
 import { closeBrackets } from '@codemirror/autocomplete';
 import { undo, redo, indentMore, indentLess } from '@codemirror/commands';
@@ -37,8 +39,17 @@ import { MobileSearchPanel } from './MobileSearchPanel';
 import { useAiStore } from '@/store/aiStore';
 import { useUiStore } from '@/store/uiStore';
 
+const basicSetup = {
+  lineNumbers: false,
+  foldGutter: false,
+  dropCursor: false,
+  allowMultipleSelections: false,
+  indentOnInput: false,
+  highlightActiveLine: false,
+  highlightActiveLineGutter: false,
+};
+
 interface LivePreviewEditorProps {
-  value: string;
   onChange: (val: string) => void;
   editorRef: React.RefObject<any>;
   theme: string;
@@ -58,7 +69,6 @@ interface LivePreviewEditorProps {
 }
 
 export const LivePreviewEditor: React.FC<LivePreviewEditorProps> = ({
-  value,
   onChange,
   editorRef,
   theme,
@@ -78,33 +88,9 @@ export const LivePreviewEditor: React.FC<LivePreviewEditorProps> = ({
 }) => {
   const { t } = useTranslation();
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const { viewport, restore } = useEditorPosition(currentNoteId);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-
-  // Smooth note switching transition & scroll reset
-  const prevNoteIdRef = useRef(currentNoteId);
-  const [isSwitchingNote, setIsSwitchingNote] = useState(false);
-
-  useEffect(() => {
-    if (prevNoteIdRef.current !== currentNoteId) {
-      prevNoteIdRef.current = currentNoteId;
-      setIsSwitchingNote(true);
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop = 0;
-      }
-      if (editorRef.current) {
-        editorRef.current.dispatch({
-          selection: { anchor: 0 },
-          scrollIntoView: false,
-        });
-      }
-      const timer = setTimeout(() => {
-        setIsSwitchingNote(false);
-      }, 100);
-      return () => clearTimeout(timer);
-    }
-  }, [currentNoteId, editorRef]);
 
   // 1. Floating UI Hook
   const {
@@ -494,13 +480,14 @@ export const LivePreviewEditor: React.FC<LivePreviewEditorProps> = ({
   const extensions = useMemo(() => {
     const activeHighlightStyle = isDarkTheme ? hanHighlightStyleDark : hanHighlightStyle;
     return [
+      searchMark,
       EditorView.lineWrapping,
       highlightActiveLine(),
       closeBrackets(),
       headingFolding(),
       search(),
       keymap.of(markdownKeymap),
-      markdown({ base: markdownLanguage, codeLanguages: languages }),
+      markdownSupport(),
       syntaxHighlighting(activeHighlightStyle),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       smartPastePlugin,
@@ -519,10 +506,9 @@ export const LivePreviewEditor: React.FC<LivePreviewEditorProps> = ({
       />
 
       <div
-        ref={scrollContainerRef}
+        ref={viewport}
         className={cn(
-          "flex-1 overflow-y-auto overflow-x-hidden bg-mac-mainLight dark:bg-mac-mainDark relative overscroll-contain print:h-auto print:overflow-visible print:block transition-opacity duration-100 ease-out",
-          isSwitchingNote ? "opacity-30" : "opacity-100"
+          "flex-1 overflow-y-auto overflow-x-hidden bg-mac-mainLight dark:bg-mac-mainDark relative overscroll-contain print:h-auto print:overflow-visible print:block"
         )}
       >
         <div
@@ -562,10 +548,11 @@ export const LivePreviewEditor: React.FC<LivePreviewEditorProps> = ({
             />
           </div>
 
-          <CodeMirror
-            value={value}
+          <DraftCodeMirror
+            noteId={currentNoteId}
             onChange={onChange}
             onCreateEditor={(view) => {
+              restore(view);
               if (editorRef) {
                 (editorRef as React.MutableRefObject<any>).current = view;
               }
@@ -579,15 +566,7 @@ export const LivePreviewEditor: React.FC<LivePreviewEditorProps> = ({
               fontSize === 'md' && "cm-fontsize-md",
               fontSize === 'lg' && "cm-fontsize-lg"
             )}
-            basicSetup={{
-              lineNumbers: false,
-              foldGutter: false,
-              dropCursor: false,
-              allowMultipleSelections: false,
-              indentOnInput: false,
-              highlightActiveLine: false,
-              highlightActiveLineGutter: false,
-            }}
+            basicSetup={basicSetup}
           />
 
           {/* Floating Slash Command Menu */}

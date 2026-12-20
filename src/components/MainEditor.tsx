@@ -16,6 +16,8 @@ import { useDiagramManager } from '@/hooks/useDiagramManager';
 import { useTaskDecisionModals } from '@/hooks/useTaskDecisionModals';
 
 // Core Editor Engines & Header
+import { SaveStatus } from '@/components/editor/SaveStatus';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 import { LivePreviewEditor } from '@/components/editor/LivePreviewEditor';
 import { RawSourceEditor } from '@/components/editor/RawSourceEditor';
 import { EditorHeader } from '@/components/EditorHeader';
@@ -30,6 +32,7 @@ import { NoteTasksBottomPanel } from '@/components/tasks/NoteTasksBottomPanel';
 
 export const MainEditor: React.FC = () => {
   const { t } = useTranslation();
+  const switching = useWorkspaceStore(s => s.isSwitching);
   const theme = useUiStore((s) => s.theme);
   const fontSize = useUiStore((s) => s.fontSize);
   const language = useUiStore((s) => s.language);
@@ -49,6 +52,7 @@ export const MainEditor: React.FC = () => {
     currentNoteId,
     otherNotes,
     localContent,
+    getLatestContent,
     handleUpdate,
     currentTags,
     vaultTags,
@@ -97,11 +101,12 @@ export const MainEditor: React.FC = () => {
         view.focus();
         handleUpdate(view.state.doc.toString());
       } else {
-        const newContent = (localContent ? localContent + '\n' : '') + text;
+        const latest = getLatestContent();
+        const newContent = (latest ? latest + '\n' : '') + text;
         handleUpdate(newContent);
       }
     },
-    [handleUpdate, localContent]
+    [handleUpdate, getLatestContent]
   );
 
   // 2. Diagrams & Sketches Hook (YADA & Excalidraw)
@@ -298,6 +303,7 @@ export const MainEditor: React.FC = () => {
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
+        inert={switching}
         className="h-full flex flex-col bg-mac-mainLight dark:bg-mac-mainDark flex-1 text-gray-500 relative select-none min-h-0"
       >
         {/* Mobile Top Header for Empty State (ensures Sidebar Menu is ALWAYS accessible) */}
@@ -392,6 +398,7 @@ export const MainEditor: React.FC = () => {
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      inert={switching}
       className="h-full flex flex-col bg-mac-mainLight dark:bg-mac-mainDark transition-all duration-200 ease-mac-ease flex-1 min-h-0 overflow-hidden relative print:h-auto print:overflow-visible print:block"
     >
       {/* Hidden File Input for Image Upload */}
@@ -452,7 +459,7 @@ export const MainEditor: React.FC = () => {
         }}
         onUpdateMetadata={(updates) => {
           if (!currentNoteId) return;
-          const newContent = updateFrontmatterFields(localContent, updates);
+          const newContent = updateFrontmatterFields(getLatestContent(), updates);
           handleUpdate(newContent);
           // Immediately sync note_type into noteStore state so FileTreeNode updates instantly
           useNoteStore.getState().updateNoteMetadata(currentNoteId, {
@@ -461,6 +468,8 @@ export const MainEditor: React.FC = () => {
           });
         }}
       />
+
+      <SaveStatus />
 
       {/* Workspace Area: Optional PDF Split Viewer + Note Editor */}
       <div className="flex-1 flex min-h-0 min-w-0 w-full overflow-hidden relative">
@@ -481,8 +490,7 @@ export const MainEditor: React.FC = () => {
         <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden relative">
           <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden relative">
             {editorMode === 'preview' ? (
-              <LivePreviewEditor
-                value={localContent}
+              <LivePreviewEditor key={currentNoteId}
                 onChange={handleUpdate}
                 editorRef={editorRef}
                 theme={theme}
@@ -503,8 +511,8 @@ export const MainEditor: React.FC = () => {
                 onOpenInlineAi={(top, lineFrom) => setInlineAiState({ isOpen: true, top, lineFrom })}
               />
             ) : (
-              <RawSourceEditor
-                value={localContent}
+              <RawSourceEditor key={currentNoteId}
+                currentNoteId={currentNoteId}
                 onChange={handleUpdate}
                 editorRef={editorRef}
                 theme={theme}
