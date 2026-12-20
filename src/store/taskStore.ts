@@ -1,3 +1,5 @@
+import {activity} from '@/home/cache';
+import {useWorkspaceStore} from './workspaceStore';
 import { requireSavedDraft } from '@/store/editorDraft';
 import { create } from 'zustand';
 import { storage } from '@/services/storage';
@@ -59,8 +61,14 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   toggleTask: async (noteId, lineNumber, completed) => {
     try {
       await requireSavedDraft();
+      const area=useWorkspaceStore.getState().activeWorkspaceId;
+      const before=get().tasks.find(t=>t.note_id===noteId&&t.line_number===lineNumber);
       await storage.toggleTask(noteId, lineNumber, completed);
       await get().loadTasks();
+      if(area&&area===useWorkspaceStore.getState().activeWorkspaceId&&before&&!before.completed&&completed&&
+        get().tasks.some(t=>t.note_id===noteId&&t.line_number===lineNumber&&t.content===before.content&&t.completed)){
+        activity(area,'closed');
+      }
       
       // Refresh editor content if toggled note is currently open
       await useNoteStore.getState().refreshCurrentNote();

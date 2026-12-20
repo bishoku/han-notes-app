@@ -51,8 +51,9 @@ export interface AiState {
   abortController: AbortController | null;
 
   // Actions
-  initAiStore: () => Promise<void>;
-  updateSettings: (partial: Partial<AiSettings>) => Promise<void>;
+  initAiStore: (homeOnly?:boolean) => Promise<void>;
+  deferredIndex?:boolean;
+  updateSettings: (partial: Partial<AiSettings>,deferIndexing?:boolean) => Promise<void>;
   toggleAiEnabled: (enabled: boolean) => Promise<void>;
   setChatDrawerOpen: (open: boolean) => void;
 

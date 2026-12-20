@@ -1,3 +1,6 @@
+import {savePosition,position as getPosition} from '@/home/cache';
+import {sourceVersion} from '@/services/ai/chunker';
+import {useUiStore} from '@/store/uiStore';
 import { useLayoutEffect, useRef } from 'react';
 import { matchRanges } from '@/services/search/highlight';
 import type { SearchMatchItem } from '@/services/search/hybridSearchService';
@@ -37,9 +40,7 @@ function capture(view: EditorView, viewport: HTMLElement) {
   };
 }
 
-// Session-only coordinates. Never retain document contents or editor instances.
-const positions = new Map<string, ReturnType<typeof capture>>();
-
+const positions = new Map<string, ReturnType<typeof capture>&{version:string}>();
 let destination: { key: string; line: number; terms: string[]; passage?: string; verify?: (text:string)=>boolean } | undefined;
 export function requestSearchLine(item: Pick<SearchMatchItem,'noteId'|'lineNumber'|'matchedKeywords'|'matchType'|'snippet'>, verify?: (text:string)=>boolean) {
   const key = JSON.stringify([useWorkspaceStore.getState().activeWorkspaceId, item.noteId]);
@@ -91,21 +92,32 @@ export function useEditorPosition(noteId: string) {
     return () => window.removeEventListener('han-search-line', listener);
   }, [key]);
 
-  useLayoutEffect(() => () => {
-    if (active.current && viewport.current) {
+  useLayoutEffect(()=>{
+    function save(){
+      if(!workspace||!active.current||!viewport.current)return;
+      const version=sourceVersion(active.current.state.doc.toString());
+      const value={...capture(active.current,viewport.current),version};
       positions.delete(key);
-      positions.set(key, capture(active.current, viewport.current));
-      if (positions.size > 100) positions.delete(positions.keys().next().value!);
+      positions.set(key,value);
+      if(positions.size>100)positions.delete(positions.keys().next().value!);
+      savePosition(workspace,{...value,id:noteId,mode:useUiStore.getState().editorMode});
     }
-    active.current = null;
-  }, [key]);
+    const hide=()=>{if(document.hidden)save()};
+    document.addEventListener('visibilitychange',hide);
+    window.addEventListener('pagehide',save);
+    return ()=>{
+      document.removeEventListener('visibilitychange',hide);
+      window.removeEventListener('pagehide',save);
+      save();active.current=null;
+    };
+  },[key,workspace,noteId]);
 
   function restore(view: EditorView) {
     active.current = view;
     if (jump(key, view)) return;
-    const saved = positions.get(key);
+    const saved = positions.get(key)??(workspace?getPosition(workspace,noteId):undefined);
     const container = viewport.current;
-    if (!saved || !container) return;
+    if (!saved || !container || saved.version!==sourceVersion(view.state.doc.toString())) return;
     const doc = view.state.doc;
     const shift = headerLines(doc) - saved.header;
     const position = ({ number, column }: ReturnType<typeof point>) => {

@@ -1,3 +1,5 @@
+import { forget } from '@/home/cache';
+import { release } from '@/home/sources';
 import { WorkspaceIndexService } from '@/services/workspace/WorkspaceIndexService';
 import { hybridSearchService } from '@/services/search/hybridSearchService';
 import { requireSavedDraft } from '@/store/editorDraft';
@@ -56,8 +58,8 @@ interface WorkspaceState {
   isWorkspaceModalOpen: boolean;
 
   // Actions
-  initWorkspaces: () => Promise<'ready' | 'select'>;
-  switchWorkspace: (workspaceId: string) => Promise<void>;
+  initWorkspaces: () => Promise<Workspace[]>;
+  switchWorkspace: (workspaceId: string, preferred?:string|null, restore?:boolean) => Promise<void>;
   createWorkspace: (options: WorkspaceCreationOptions, handle?: FileSystemDirectoryHandle) => Promise<Workspace>;
   createBrowserWorkspace: () => Promise<Workspace | null>;
   deleteWorkspace: (workspaceId: string) => Promise<void>;
@@ -83,31 +85,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
       const list = await workspaceManager.migrateExistingDataIfNeeded(defaultStorageType);
       const lastActiveId = workspaceManager.getActiveWorkspaceId();
-      const target = list.find((w) => w.id === lastActiveId) ?? list[0];
-      if (!target) throw new Error('Workspace registry unavailable');
-      set({ workspaces: list, activeWorkspaceId: target.id });
-
-      try {
-        await bindWorkspaceStorage(target, undefined, 'restore');
-      } catch (error) {
-        if (target.storageType === 'browser') return 'select';
-        throw error;
-      }
-
-      useGitStore.getState().bindWorkspace(target.id);
-      syncStorageAdapter.resetCache();
-      await vectorStore.setWorkspace(target.id);
-      void useAiStore.getState().bindChats(target.id);
-      useAiStore.getState().refreshStats().catch(() => {});
-      return 'ready';
+      const target = list.find(w=>w.id===lastActiveId) ?? list[0];
+      set({workspaces:list,activeWorkspaceId:target?.id??null});
+      return list;
     } finally {
       set({ isLoading: false });
     }
   },
 
-  switchWorkspace: async (workspaceId: string) => {
+  switchWorkspace: async (workspaceId: string, preferred?:string|null, restore=false) => {
     const target = get().workspaces.find((w) => w.id === workspaceId);
-    if (!target) return;
+    if (!target) throw Error("Workspace unavailable");
 
     if (
       workspaceId === get().activeWorkspaceId &&
@@ -128,14 +116,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     try {
       // 0. Flush any pending note save in the outgoing workspace before rebinding storage
       await requireSavedDraft();
-      await useGitStore.getState().checkpoint();
+      if(previous) await useGitStore.getState().checkpoint();
       await requireSavedDraft();
       invalidateNoteReads();
 
       indexingCoordinator.cancelPendingUpdates();
       useGraphStore.getState().resetGraph();
       // 1. Bind and activate the storage provider for this workspace & reset sync metadata cache
-      await bindWorkspaceStorage(target);
+      await bindWorkspaceStorage(target,undefined,restore?'restore':'interactive');
       useGitStore.getState().bindWorkspace(target.id);
       syncStorageAdapter.resetCache();
 
@@ -147,8 +135,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       useAiStore.setState({ vectorStats: { totalChunks: 0, totalNotes: 0 } });
 
       // 3. Update access timestamp and save
-      target.updatedAt = Date.now();
-      await workspaceManager.saveWorkspace(target);
+      if(!restore) await workspaceManager.saveWorkspace({...target,updatedAt:Date.now()});
       workspaceManager.setActiveWorkspaceId(workspaceId);
 
       hybridSearchService.reset();
@@ -165,7 +152,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         activeTagFilter: null,
       });
 
-      if (typeof window !== 'undefined') {
+      if (!restore && typeof window !== 'undefined') {
         const hash = window.location.hash || '';
         if (hash.startsWith('#/notes/') && hash.length > '#/notes/'.length) {
           window.location.hash = '#/notes';
@@ -173,14 +160,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       }
 
       // 5. Reload NoteStore & File Tree with the newly bound storage
-      await useNoteStore.getState().loadVault();
+      await useNoteStore.getState().loadVault(preferred);
 
       // 6. Reload Tasks & Decisions
-      await useTaskStore.getState().loadTasks();
-      await useDecisionStore.getState().loadDecisions();
+      if(!restore){
+        await useTaskStore.getState().loadTasks();
+        await useDecisionStore.getState().loadDecisions();
+      }
 
       // Refresh workspaces order
-      const updatedList = await workspaceManager.listWorkspaces();
+      const updatedList = restore ? get().workspaces : await workspaceManager.listWorkspaces();
 
       set({
         activeWorkspaceId: workspaceId,
@@ -226,11 +215,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       isDefault: false,
     };
 
-    await workspaceManager.saveWorkspace(newWs);
-
-    if (handle) {
-      await workspaceManager.saveDirectoryHandle(id, handle);
-    }
+    await workspaceManager.register(newWs,handle);
 
     const updatedList = await workspaceManager.listWorkspaces();
     set({ workspaces: updatedList });
@@ -289,6 +274,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     // 2. Remove workspace record & directory handle from metadata DB first
     await workspaceManager.deleteWorkspace(workspaceId);
+    forget(workspaceId);
+    release(workspaceId);
 
     const remaining = await workspaceManager.listWorkspaces();
     set({ workspaces: remaining });

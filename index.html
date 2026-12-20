@@ -13,9 +13,56 @@
 
 
     <title>H.A.N. — Hierarchical Adaptive Notebook</title>
+    <style>
+      .han-launch {
+        position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+        flex-direction: column; text-align: center; overflow: auto; padding: 24px;
+        font: 13px/1.5 system-ui,sans-serif; color: #20202a; background: #fafafa;
+      }
+      .dark .han-launch { background: var(--color-mac-mainDark,#161616); color: #f4f4f5 }
+      .han-launch img { width: 74px; height: 74px; filter: drop-shadow(0 6px 10px #34297821) }
+      .han-launch strong { margin-top: 17px; font-size: 22px; letter-spacing: .05em; font-weight: 650 }
+      .han-launch small { font-size: 12px; opacity: .7 }
+      .han-launch p { margin: 10px 0; max-width: 360px }
+      .han-launch button { padding: 7px 16px; border: none; border-radius: 9px; color: white; background: #5046bf; cursor: pointer }
+      .han-launch i { margin: 24px 0 10px; width: 158px; height: 4px; border-radius: 5px; overflow: hidden; background: #88889930 }
+      .han-launch i::after { content: ""; display: block; width: 42%; height: 100%; border-radius: inherit; background: linear-gradient(90deg,#8562db,#4282ef); animation: han-load 1.2s ease-in-out infinite alternate }
+      @keyframes han-load { to { transform: translateX(139%) } }
+      @media (prefers-reduced-motion: reduce) { .han-launch i::after { animation: none; width: 100% } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="han-launch" role="status" id="han-boot">
+      <img alt="" src="icon-192.png" width="74" height="74" />
+      <strong>H.A.N.</strong><small>Hierarchical Adaptive Notebook</small>
+      <i aria-hidden="true"></i><small id="han-loading-text">Başlatılıyor...</small>
+      <button type="button" hidden id="han-retry">Tekrar dene</button>
+    </div></div>
+    <script>
+      (() => {
+        const retry = document.getElementById('han-retry');
+        let lang = 'tr';
+        try {
+          const theme = localStorage.getItem('han_app_theme');
+          if (['dark','nord','dracula','synthwave','retro'].includes(theme)) {
+            document.documentElement.classList.add('dark');
+            if (theme !== 'dark') document.documentElement.classList.add('theme-' + theme);
+          }
+          if (localStorage.getItem('han_app_language') === 'en') lang = 'en';
+        } catch {}
+        document.documentElement.lang = lang;
+        if (lang === 'en') {
+          document.getElementById('han-loading-text').textContent = 'Initializing...';
+          retry.textContent = 'Retry';
+        }
+        setTimeout(() => {
+          if (retry.isConnected) {
+            retry.hidden = false;
+            retry.onclick = () => location.reload();
+          }
+        }, 10000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -1,3 +1,4 @@
+import { saved, created } from '@/home/activity';
 import { draftRevision, flushDraft, hasDraft, requireSavedDraft, useEditorDraft } from './editorDraft';
 import { NoteConflict } from '@/services/storage/checkedWrite';
 import { create } from 'zustand';
@@ -77,7 +78,7 @@ interface NoteState {
   activeTagFilter: string | null;
   vaultPath: string | null;
 
-  loadVault: () => Promise<void>;
+  loadVault: (preferred?:string|null) => Promise<void>;
   loadVaultTree: () => Promise<void>;
   loadVaultTags: () => Promise<void>;
   setActiveTagFilter: (tag: string | null) => void;
@@ -123,7 +124,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
   activeTagFilter: null,
   vaultPath: null,
 
-  loadVault: async () => {
+  loadVault: async (preferred?:string|null) => {
     const request = ++vaultRequest;
     try {
       // 1. Fetch vault files and path in parallel
@@ -150,7 +151,8 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
       // 5. Select first note if nothing is selected, or refresh current note if still exists
       if (notes.length > 0 && !get().currentNoteId) {
-        await get().selectNote(notes[0].id);
+        if(preferred===undefined) await get().selectNote(notes[0].id);
+        else if(preferred&&notes.some(n=>n.id===preferred))await get().selectNote(preferred);
       } else if (get().currentNoteId) {
         const stillExists = notes.some((n) => isNoteIdMatch(n.id, get().currentNoteId));
         if (stillExists) {
@@ -331,6 +333,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
       : await storage.writeNote(noteId, content).then(() => content);
 
     useGitStore.getState().edited?.(noteId,expected,stored);
+    saved(noteId,stored,expected);
     if (get().currentNoteId === noteId) {
       persisted = { id: noteId, text: stored };
       refreshRequest++;
@@ -363,6 +366,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
       const rawId = parentPath ? `${parentPath}/${title}` : title;
       const newId = normalizeNoteId(rawId);
       await get().selectNote(newId);
+      created(newId);
       return newId;
     } catch (e) {
       console.error('Failed to create note:', e);

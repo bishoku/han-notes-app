@@ -12,7 +12,14 @@ import { useUiStore } from '@/store/uiStore';
 import { useNoteStore } from '@/store/noteStore';
 import { useAiStore } from '@/store/aiStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { WorkspaceHubScreen } from '@/components/workspace/WorkspaceHubScreen';
+import { sourceVersion } from '@/services/ai/chunker';
+import { cards,homeKey,position } from '@/home/cache';
+import { pickStart,type Ref } from '@/home/summary';
+import { markAuto } from '@/home/activity';
+import { requestSearchLine } from '@/hooks/useEditorPosition';
+import type {Workspace} from '@/services/workspace/types';
+import { workspaceManager } from '@/services/workspace/workspaceManager';
+const Home=React.lazy(()=>import('@/home/Home'));
 import { useGitStore } from '@/store/gitStore';
 import { useSyncStore } from '@/store/syncStore';
 import { eventBus } from '@/lib/eventBus';
@@ -46,6 +53,21 @@ const MoveItemModal = React.lazy(() =>
   import('@/components/workspace/MoveItemModal').then((m) => ({ default: m.MoveItemModal }))
 );
 
+function Launch({state='loading'}:{state?:'loading'|'slow'|'failed'}) {
+  const {t}=useTranslation();
+  return <div role="status" className="han-launch">
+    <img src={import.meta.env.BASE_URL+'icon-192.png'} alt=""/>
+    <strong>H.A.N.</strong>
+    <small>Hierarchical Adaptive Notebook</small>
+    {state!=='failed'&&<i aria-hidden="true"/>}
+    {state==='loading'?<small>{t('initializing')}</small>:<>
+      <p>{t(state==='slow'?'startupSlow':'startupFailed')}</p>
+      <p>{t('startupRecovery')}</p>
+      <button onClick={()=>location.reload()}>{t('startupRetry')}</button>
+    </>}
+  </div>
+}
+
 export const MainLayout: React.FC = () => {
   useDraftLifecycle();
   const { t } = useTranslation();
@@ -58,19 +80,23 @@ export const MainLayout: React.FC = () => {
   const rightPanelOpen = useUiStore(s => s.rightPanelOpen);
   const initPreferences = useUiStore(s => s.initPreferences);
   const setSearchModalOpen = useUiStore(s => s.setSearchModalOpen);
-  const loadVault = useNoteStore(s => s.loadVault);
+
   const initAiStore = useAiStore(s => s.initAiStore);
   const workspaceId = useAiStore(s => s.workspaceId);
   const chatNote = useNoteStore(s => s.currentNoteId);
   useEffect(() => {
     if (workspaceId) useAiStore.getState().syncActiveNoteSession(chatNote);
   }, [workspaceId, chatNote]);
-  const [startup, setStartup] = useState<'loading' | 'slow' | 'failed' | 'select' | 'ready'>('loading');
+  const [startup, setStartup] = useState<'loading' | 'slow' | 'failed' | 'home' | 'ready'>('loading');
+  const activeId=useWorkspaceStore(s=>s.activeWorkspaceId);
+  const wrongArea=location.state?.workspaceId&&activeId!==location.state.workspaceId;
+  const homeSettings=useUiStore(s=>s.isSettingsModalOpen);
+  const atHome=startup==='home'||location.pathname==='/home'||wrongArea;
   const [clipperModalOpen, setClipperModalOpen] = useState(false);
 
   // ── Clipper Cross-Tab Synchronization ──
   useEffect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
+    if (atHome||startup!=='ready'||typeof BroadcastChannel === 'undefined') return;
 
     const channel = new BroadcastChannel('han_clipper_channel');
     channel.onmessage = (event) => {
@@ -98,7 +124,7 @@ export const MainLayout: React.FC = () => {
     return () => {
       channel.close();
     };
-  }, [navigate]);
+  }, [navigate,atHome,startup]);
 
   // ── Web Clipper Modal Event Listener ──
   useEffect(() => {
@@ -129,7 +155,7 @@ export const MainLayout: React.FC = () => {
   // ── Global Keyboard Shortcuts (Cmd+K, Cmd+S, Cmd+N, Cmd+\, Cmd+,, Cmd+Shift+E) ──
   useEffect(() => {
     const handleGlobalKeyDown = async (e: KeyboardEvent) => {
-      if (startup !== 'ready' || e.defaultPrevented || e.isComposing || hasEditorDialog() || document.querySelector('[aria-modal=true]')) return;
+      if (atHome || startup !== 'ready' || e.defaultPrevented || e.isComposing || hasEditorDialog() || document.querySelector('[aria-modal=true]')) return;
       const isMod = e.metaKey || e.ctrlKey;
       if (!isMod) return;
 
@@ -210,66 +236,95 @@ export const MainLayout: React.FC = () => {
     };
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [setSearchModalOpen, navigate, t, startup]);
+  }, [setSearchModalOpen, navigate, t, startup,atHome]);
 
   // ── Theme & Preferences Init ──
   useEffect(() => {
     initPreferences();
-    initAiStore();
-  }, [initPreferences, initAiStore]);
+
+  }, [initPreferences]);
 
   useEffect(() => {
     applyAppTheme(theme);
   }, [theme]);
 
-  // ── Storage & Workspace Init ──
-  useEffect(() => {
-    let active = true;
-    // Keep the original request alive. A slow result can still recover without a reload.
-    const timeout = window.setTimeout(() => setStartup('slow'), 10000);
-    useWorkspaceStore.getState().initWorkspaces().then((state) => {
-      if (!active) return;
-      window.clearTimeout(timeout);
-      setStartup(state);
-      if (state === 'ready') void loadVault();
-    }, () => {
-      if (!active) return;
-      window.clearTimeout(timeout);
-      setStartup('failed');
-    });
-    return () => {
-      active = false;
-      window.clearTimeout(timeout);
-    };
-  }, [loadVault]);
+  const initial=React.useRef(location.pathname);
+  const expectedArea=React.useRef(location.state?.workspaceId);
+  const initialNavigate=React.useRef(navigate);
+  const start=React.useRef<Promise<string|undefined>|null>(null);
+  const [notice,setNotice]=useState(false);
+  const [pendingNote,setPendingNote]=useState<string>();
+  useEffect(()=>{
+    let active=true;
+    const timeout=setTimeout(()=>setStartup('slow'),10000);
+    async function boot(){
+      const [list,all]=await Promise.all([useWorkspaceStore.getState().initWorkspaces(),cards().catch(()=>[])]);
+      const path=initial.current;
+      const last=workspaceManager.getActiveWorkspaceId();
+      const direct=path!=='/'&&path!=='/home';
+      const ambiguous=path.startsWith('/notes/')&&(list.length===0||(!expectedArea.current&&list.length>1));
+      if(ambiguous){
+        try{setPendingNote(decodeURIComponent(path.slice(7)).replace(/\.md$/i,''))}catch{setNotice(true)}
+        void initAiStore(true);
+        return;
+      }
+      const target=direct?{id:last??list[0]?.id,note:undefined}:pickStart(list,last,all,path==='/home'?'home':localStorage.getItem(homeKey)??'auto');
+      if((!expectedArea.current||expectedArea.current===target?.id)&&target&&list.some(w=>w.id===target.id)&&!(path==='/import-clip'&&list.length>1)){
+        try{
+          const id=path.startsWith('/notes/')?decodeURIComponent(path.slice(7)).replace(/\.md$/,''):target.note?.id;
+          await useWorkspaceStore.getState().switchWorkspace(target.id,id,true);
+          if(id&&useNoteStore.getState().currentNoteId!==id)throw Error('missing');
+          if(id)useUiStore.getState().setEditorMode(position(target.id,id)?.mode??useUiStore.getState().editorMode);
+          if(!direct)markAuto(id);
+          return direct?path:id?'/notes/'+encodeURIComponent(id):'/notes';
+        }catch{setNotice(true)}
+      }
+      void initAiStore(true);
+    }
+    start.current??=boot();
+    start.current.then(path=>{
+      if(!active)return;
+      clearTimeout(timeout);
+      if(path&&initial.current==='/')initialNavigate.current(path,{replace:true,state:{workspaceId:useWorkspaceStore.getState().activeWorkspaceId}});
+      if(!path&&initial.current!=='/import-clip')initialNavigate.current('/home',{replace:true});
+      setStartup(path?'ready':'home');
+    },()=>{if(active){clearTimeout(timeout);setStartup('failed')}});
+    return ()=>{active=false;clearTimeout(timeout)};
+  },[initAiStore]);
+  const deferredIndex=useAiStore(s=>s.deferredIndex);
+  const initializedAI=React.useRef(false);
+  useEffect(()=>{
+    if(startup!=='ready'||atHome)return;
+    if(deferredIndex)useAiStore.setState({deferredIndex:false});
+    if(!initializedAI.current){
+      initializedAI.current=true;
+      void initAiStore();
+    }else if(deferredIndex)void useAiStore.getState().reindexVault();
+  },[startup,atHome,initAiStore,deferredIndex]);
 
-  if (startup === 'select') {
-    // switchWorkspace binds the selected provider and loads its vault.
-    return <WorkspaceHubScreen onWorkspaceSelected={() => setStartup('ready')} />;
+  async function open(ws:Workspace,ref?:Ref){
+    if(pendingNote)ref={id:pendingNote,title:pendingNote,time:Date.now()};
+    const registered=await workspaceManager.listWorkspaces(true);
+    if(!registered.some(item=>item.id===ws.id&&item.storageType===ws.storageType))throw Error('missing workspace');
+    await useWorkspaceStore.getState().switchWorkspace(ws.id,ref?.id);
+    if(useWorkspaceStore.getState().activeWorkspaceId!==ws.id)throw Error('missing');
+    const notes=useNoteStore.getState();
+    if(!ref)markAuto(useNoteStore.getState().currentNoteId??undefined);
+    if(ref){
+      if(!notes.notes.some(n=>n.id===ref.id))throw Error('missing');
+      await notes.selectNote(ref.id,true);
+      if(useNoteStore.getState().currentNoteId!==ref.id)throw Error('missing');
+      useUiStore.getState().setEditorMode(position(ws.id,ref.id)?.mode??useUiStore.getState().editorMode);
+      if(ref.line!==undefined)requestSearchLine({noteId:ref.id,lineNumber:ref.line,matchType:'semantic',snippet:ref.title,matchedKeywords:[]}, text=>!ref?.hash||sourceVersion(text)===ref.hash);
+    }
+    const importing=location.pathname==='/import-clip';
+    setPendingNote(undefined);setNotice(false);setStartup('ready');
+    if(!importing)navigate(ref?'/notes/'+encodeURIComponent(ref.id):'/notes',{state:{workspaceId:ws.id}});
   }
+  if(atHome&&(startup==='home'||startup==='ready'))return <><Suspense fallback={<Launch/>}><Home open={open} notice={notice||!!wrongArea} importing={location.pathname==='/import-clip'||!!pendingNote} cancelLink={pendingNote?()=>setPendingNote(undefined):undefined}/></Suspense>
+    {homeSettings&&<Suspense fallback={null}><SettingsModal home /></Suspense>}</>;
 
-  if (startup !== 'ready') {
-    const waiting = startup === 'loading';
-    return (
-      <div className="flex h-full items-center justify-center bg-mac-mainLight dark:bg-mac-mainDark">
-        <div role="status" className="max-w-md p-6 text-center text-gray-700 dark:text-gray-200">
-          <div className={waiting ? 'text-4xl mb-3 animate-pulse' : 'text-4xl mb-3'}>📝</div>
-          <p className="text-sm font-medium">
-            {t(waiting ? 'initializing' : startup === 'slow' ? 'startupSlow' : 'startupFailed')}
-          </p>
-          {!waiting && (
-            <>
-              <p className="my-4 text-sm">{t('startupRecovery')}</p>
-              <button type="button" className="rounded-lg bg-purple-600 px-4 py-2 text-sm text-white"
-                onClick={() => window.location.reload()}>
-                {t('startupRetry')}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
+  if (startup !== 'ready') return <Launch state={startup}/>;
 
   // ── Main App Layout with Outlet and Bottom AppStatusBar ──
   return (

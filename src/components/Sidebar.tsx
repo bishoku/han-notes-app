@@ -1,10 +1,11 @@
+import { HomeButton } from '@/home/Controls';
 import React, { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useUiStore } from '@/store/uiStore';
 import { useNoteStore } from '@/store/noteStore';
 import { useAiStore } from '@/store/aiStore';
-import { FileTreeNode } from '@/components/FileTreeNode';
+import { FileTreeRows } from '@/components/FileTreeNode';
 import { normalizeNoteId } from '@/utils/pathUtils';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { X } from 'lucide-react';
@@ -197,6 +198,7 @@ export const Sidebar: React.FC = () => {
             : "w-[20%] min-w-[220px] relative"
         )}
       >
+        <HomeButton />
         {/* Vault Header & Quick Actions */}
         <SidebarHeader
         activeFolderPath={activeFolderPath}
@@ -263,9 +265,7 @@ export const Sidebar: React.FC = () => {
           </div>
         ) : (
           <div className="flex flex-col gap-0.5">
-            {displayedTree.map((node) => (
-              <FileTreeNode key={node.relative_path} node={node} openInputDialog={setInputDialog} />
-            ))}
+            <FileTreeRows nodes={displayedTree} openInputDialog={setInputDialog} />
           </div>
         )}
       </div>

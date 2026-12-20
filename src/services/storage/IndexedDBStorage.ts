@@ -213,7 +213,6 @@ export class IndexedDBStorage implements IStorageService {
           }
         };
         this.db = db;
-        await this.seedWelcomeNoteIfEmpty();
         resolve(this.db);
       };
 
@@ -221,41 +220,6 @@ export class IndexedDBStorage implements IStorageService {
         reject(new Error(`IndexedDB open failed: ${request.error?.message}`));
       };
     });
-  }
-
-  /**
-   * Seeds an introductory note on first launch if vault is completely empty.
-   */
-  private async seedWelcomeNoteIfEmpty(): Promise<void> {
-    try {
-      if (this.currentWorkspaceId !== 'default' || !this.db) return;
-      const empty = await new Promise<boolean>((resolve, reject) => {
-        const req = this.db!.transaction(STORE_NOTES).objectStore(STORE_NOTES).openCursor();
-        req.onsuccess = () => {
-          if (!req.result) resolve(true);
-          else if (!req.result.value.deleted) resolve(false);
-          else req.result.continue();
-        };
-        req.onerror = () => reject(req.error);
-      });
-      if (empty && this.currentWorkspaceId === 'default') {
-        const welcomeContent = `# H.A.N. Not Defteri / H.A.N. Notes
-
-Yerel öncelikli, uçtan uca şifreli ve doğrudan eşler arası (P2P) senkronizasyonlu not defterinize hoş geldiniz.
-
-## Özellikler
-- **Yerel Öncelikli Depolama:** Verileriniz cihazınızda saklanır.
-- **P2P Senkronizasyon:** QR kod ile masaüstü ve mobil cihazlarınız arasında güvenli senkronizasyon.
-- **Görevler & Kararlar:** Markdown içinde yapay zeka ve görev takibi.
-
-- [ ] İlk notumu inceledim <!-- task:{"priority":"high"} -->
-- [D] Mobil ve Masaüstü senkronizasyonu başlatıldı <!-- decision:{"status":"accepted"} -->
-`;
-        await this.writeNote('welcome', welcomeContent);
-      }
-    } catch {
-      // Ignore seeding errors
-    }
   }
 
   // ── Helper DB Operations ──

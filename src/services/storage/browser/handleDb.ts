@@ -41,7 +41,7 @@ export async function saveWorkspaceHandle(workspaceId: string, handle: FileSyste
 /**
  * Loads a directory handle for a specific workspace key.
  */
-export async function loadWorkspaceHandle(workspaceId: string): Promise<FileSystemDirectoryHandle | null> {
+export async function loadWorkspaceHandle(workspaceId: string, strict = false): Promise<FileSystemDirectoryHandle | null> {
   try {
     const db = await openHandleDB();
     const tx = db.transaction(HANDLE_STORE, 'readonly');
@@ -51,6 +51,7 @@ export async function loadWorkspaceHandle(workspaceId: string): Promise<FileSyst
       req.onerror = () => reject(req.error);
     });
   } catch (err) {
+    if (strict) throw err;
     console.warn(`[BrowserStorage] Failed to load handle for workspace ${workspaceId}:`, err);
     return null;
   }

@@ -724,6 +724,25 @@ fn get_backlinks(app: AppHandle, target_note_id: String) -> Result<Vec<BacklinkI
 }
 
 #[tauri::command]
+fn existing_vault_path(app: AppHandle) -> Result<Option<String>, String> {
+    let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let cfg = base.join(CONFIG_FILE_NAME);
+    if cfg.try_exists().map_err(|e| e.to_string())? {
+        let json = fs::read_to_string(cfg).map_err(|e| e.to_string())?;
+        let config: HanConfig = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        if let Some(path) = config.vault_path {
+            if !PathBuf::from(&path).is_dir() { return Err("Vault unavailable".into()); }
+            return Ok(Some(path));
+        }
+    }
+    let vault = base.join("vault");
+    if vault.try_exists().map_err(|e| e.to_string())? {
+        return Ok(Some(vault.to_string_lossy().into_owned()));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
 fn get_vault_path_str(app: AppHandle) -> Result<String, String> {
     let vault_dir = get_vault_path(&app)?;
     Ok(vault_dir.to_string_lossy().to_string())
@@ -781,6 +800,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_vault_tree,
             get_vault_files,
+            existing_vault_path,
             get_vault_path_str,
             select_vault_folder,
             set_vault_path,

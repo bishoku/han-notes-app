@@ -1,3 +1,4 @@
+import {ReviewStatus} from '@/home/ReviewAI';
 import { SearchModelPicker } from '@/components/search/SearchModelPicker';
 /**
  * IntegrationsSettingsTab.tsx — Settings panel for configuring LLM Providers,
@@ -31,7 +32,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export const IntegrationsSettingsTab: React.FC = () => {
+export const IntegrationsSettingsTab: React.FC<{home?:boolean}> = ({home=false}) => {
   const totalNotes = useNoteStore(s => s.notes.length);
   const { t } = useTranslation();
   const activeWorkspace = useWorkspaceStore((s) => s.getActiveWorkspace());
@@ -49,8 +50,8 @@ export const IntegrationsSettingsTab: React.FC = () => {
   } = useAiStore();
 
   useEffect(() => {
-    refreshStats();
-  }, [refreshStats, activeWorkspaceId]);
+    if(!home)void refreshStats();
+  }, [refreshStats, activeWorkspaceId,home]);
 
   const [showKey, setShowKey] = useState(false);
   const [testStatus, setTestStatus] = useState<{ loading: boolean; success?: boolean; message?: string } | null>(null);
@@ -76,6 +77,7 @@ export const IntegrationsSettingsTab: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-6 text-xs text-gray-800 dark:text-gray-200">
+      {home&&<ReviewStatus/>}
       {/* 1. Master Toggle */}
       <div className="p-4 rounded-2xl bg-gradient-to-r from-mac-accent/10 via-purple-500/10 to-pink-500/10 border border-mac-accent/20 flex items-center justify-between gap-4">
         <div className="flex items-start gap-3">
@@ -287,7 +289,7 @@ export const IntegrationsSettingsTab: React.FC = () => {
         </>
       )}
       <div className="flex flex-col gap-2 text-xs">
-        <SearchModelPicker expanded />
+        <SearchModelPicker expanded deferIndexing={home} />
         <fieldset className="rounded-xl border border-gray-200 p-3 dark:border-zinc-700">
           <legend className="px-1 font-semibold">{t('indexMode')}</legend>
           <div className="grid grid-cols-3 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-zinc-800">
@@ -311,7 +313,7 @@ export const IntegrationsSettingsTab: React.FC = () => {
           </label>
         )}
       </div>
-      {(settings.semanticEnabled || vectorStats.totalChunks > 0) && (
+      {!home&&(settings.semanticEnabled || vectorStats.totalChunks > 0) && (
         <>
           {/* 6. Vector Database & Indexing Status */}
           <div className="p-4 rounded-2xl bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 flex flex-col gap-3.5">

@@ -1,3 +1,5 @@
+import { observeIndex } from '@/home/cache';
+import { remember } from '@/home/sources';
 import { readNoteMetadata } from '@/services/storage/noteMetadata';
 import type { FileNode, NoteInfo, TaskInfo, DecisionInfo, BacklinkInfo } from '../storage/types';
 import type { DbNoteRecord } from '../storage/IndexedDBStorage';
@@ -179,6 +181,9 @@ export class WorkspaceIndexService {
       this.snapshot = changed ? state : old!;
       const entries = this.snapshot.entries;
       for (const note of entries) metadata.set(note, this.key);
+      const workspace = this.key.slice(this.key.indexOf(':')+1);
+      remember(workspace,entries);
+      observeIndex(workspace,entries);
       if (changed) {
         const target = db ?? await openCache(this.key).catch(() => undefined);
         if (!target) return entries;

@@ -1,3 +1,5 @@
+import { lastBackup } from '@/services/backup/backup';
+import { optional, patch } from '@/home/cache';
 import { create } from 'zustand';
 import i18n from '@/i18n';
 import { gitService, type GitSyncSettings, type GitCommitInfo, type GitDiffResult } from '@/services/git';
@@ -183,6 +185,7 @@ export const useGitStore = create<State>((set, get) => {
         }
         signal.throwIfAborted();
         await runBackup(workspace, s, local, signal, auto ? undefined : (p) => approve(p, s));
+        if(!local)optional(lastBackup(workspace,s,false).then(row=>patch(workspace,{backup:row?.time,backupFailed:false})));
       };
       try {
         if (navigator.locks)
@@ -193,6 +196,7 @@ export const useGitStore = create<State>((set, get) => {
         else await job();
       } catch (e) {
         if (!signal.aborted) {
+          if(!local)optional(patch(workspace,{backupFailed:true}));
           set({ syncError: e instanceof BackupError ? e.message : 'network' });
           if (auto) {
             const settings = local ? { ...s, autoCommit: false } : { ...s, autoSync: false };

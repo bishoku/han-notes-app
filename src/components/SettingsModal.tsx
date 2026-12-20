@@ -1,3 +1,4 @@
+import { StartChoice } from '@/home/Controls';
 import { useDialogDraft } from '@/hooks/useDialogDraft';
 import {useWorkspaceStore} from '@/store/workspaceStore';
 import {BrowserStorage,getActiveStorageProvider} from '@/services/storage';
@@ -70,7 +71,7 @@ const THEME_OPTIONS: ThemeOption[] = [
   },
 ];
 
-export const SettingsModal: React.FC = () => {
+export const SettingsModal: React.FC<{home?: boolean}> = ({home=false}) => {
   const { t } = useTranslation();
   const { isSettingsModalOpen, setSettingsModalOpen, theme, setTheme, language, setLanguage } = useUiStore();
   const { vaultPath, switchVault, notes, clearAllNotes } = useNoteStore();
@@ -142,7 +143,7 @@ export const SettingsModal: React.FC = () => {
       surfaceRef={guard.root} closeOnEscape={false} closeOnBackdropClick={false}
       onClose={guard.requestClose}
       maxWidthClass="max-w-2xl"
-      className="max-h-[92dvh] sm:max-h-[85vh] flex flex-col"
+      className="han-settings max-h-[92dvh] sm:max-h-[85vh] flex flex-col"
     >
         {guard.feedback}
         {/* Header with Tabs */}
@@ -163,7 +164,7 @@ export const SettingsModal: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => selectTab('integrations')}
+              data-integrations onClick={() => selectTab('integrations')}
               className={cn(
                 "px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shrink-0",
                 activeTab === 'integrations'
@@ -174,6 +175,7 @@ export const SettingsModal: React.FC = () => {
               <Bot size={13} />
               <span>{t('aiSettingsTab')}</span>
             </button>
+            {!home && <>
             <button
               type="button"
               onClick={() => selectTab('git')}
@@ -213,6 +215,7 @@ export const SettingsModal: React.FC = () => {
               <ArrowDownUp size={13} />
               <span>{t('syncSettingsTab')}</span>
             </button>
+            </>}
           </div>
 
           <button
@@ -230,13 +233,15 @@ export const SettingsModal: React.FC = () => {
           {activeTab === 'git' ? (
             <GitSyncSettingsTab onPending={setPending} />
           ) : activeTab === 'integrations' ? (
-            <IntegrationsSettingsTab />
+            <IntegrationsSettingsTab home={home} />
           ) : activeTab === 'clipper' ? (
             <WebClipperSettingsTab />
           ) : activeTab === 'sync' ? (
             <SyncSettingsTab onPending={setPending} />
           ) : (
             <>
+              <StartChoice home={home} />
+              {!home && <>
               {/* Clear Success Banner */}
               {clearSuccess && (
                 <div className="p-3.5 rounded-xl border border-green-200 dark:border-green-900/50 bg-green-50/80 dark:bg-green-950/30 text-green-800 dark:text-green-300 text-xs font-medium flex items-center gap-2 animate-in fade-in">
@@ -297,6 +302,7 @@ export const SettingsModal: React.FC = () => {
                 </div>
               </div>
 
+              </>}
               {/* Language Selection */}
               <div className="flex flex-col gap-2.5">
                 <label className="text-xs font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-1.5">
@@ -351,7 +357,7 @@ export const SettingsModal: React.FC = () => {
                     const isSelected = theme === item.id;
                     return (
                       <button
-                        key={item.id}
+                        key={item.id} data-theme-choice={item.id}
                         type="button"
                         onClick={() => setTheme(item.id)}
                         className={cn(
@@ -384,6 +390,7 @@ export const SettingsModal: React.FC = () => {
                 </div>
               </div>
 
+              {!home && <>
               {/* Export Zone */}
               <div className="flex flex-col gap-2.5 pt-4 border-t border-gray-100 dark:border-zinc-800">
                 <label className="text-xs font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-1.5">
@@ -452,12 +459,13 @@ export const SettingsModal: React.FC = () => {
                   </div>
                 </div>
               </div>
+              </>}
             </>
           )}
         </div>
 
         {/* Double Confirmation Modal Overlay */}
-        {clearStep !== 'none' && (
+        {!home && clearStep !== 'none' && (
           <div className="absolute inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
             <div 
               className="w-full max-w-md bg-white dark:bg-zinc-900 border border-red-200 dark:border-red-900/60 rounded-2xl shadow-2xl p-5 flex flex-col gap-4 animate-in zoom-in-95 duration-150"

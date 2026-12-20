@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useNoteStore } from '@/store/noteStore';
-import type { FileNode } from '@/store/noteStore';
+import type { FileNode, NoteInfo } from '@/store/noteStore';
 import { useUiStore } from '@/store/uiStore';
 import {
   Folder, FolderOpen, FileText, ChevronRight, ChevronDown,
@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { eventBus } from '@/lib/eventBus';
 import { cn } from '@/lib/utils';
-import { normalizeNoteId, isNoteIdMatch } from '@/utils/pathUtils';
+import { normalizeNoteId } from '@/utils/pathUtils';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 
 /** Returns the appropriate lucide icon component for a given OKF note type */
@@ -80,16 +80,12 @@ export const FileTreeNode: React.FC<FileTreeNodeProps> = React.memo(({ node, lev
     )
   );
 
-  // O(1)-amortized: Zustand only triggers re-render if the returned string changes
   const normalizedRelPath = normalizeNoteId(node.relative_path);
-  const noteType = useNoteStore(
-    useCallback((s) => {
-      if (node.is_dir) return undefined;
-      return s.notes.find(n => n.id === normalizedRelPath || isNoteIdMatch(n.id, normalizedRelPath))?.note_type;
-    }, [node.is_dir, normalizedRelPath])
+  const noteType = useNoteStore(s =>
+    node.is_dir ? undefined : noteTypes(s.notes).get(normalizedRelPath)
   );
-  const NoteIcon = getNoteTypeIcon(noteType);
 
+  const NoteIcon = getNoteTypeIcon(noteType);
   useEffect(() => {
     return () => {
       if (longPressTimerRef.current) {
@@ -413,11 +409,49 @@ export const FileTreeNode: React.FC<FileTreeNodeProps> = React.memo(({ node, lev
       {/* Render Children Recursively */}
       {node.is_dir && isOpen && node.children && (
         <div role="group" className="flex flex-col gap-0.5 mt-0.5">
-          {node.children.map((childNode) => (
-            <FileTreeNode key={childNode.relative_path} node={childNode} level={level + 1} openInputDialog={openInputDialog} />
-          ))}
+          <FileTreeRows nodes={node.children} level={level + 1} openInputDialog={openInputDialog} />
         </div>
       )}
     </div>
   );
 });
+
+// The store replaces the array on metadata changes. Never mix same-named notes in different folders.
+const typeCache = new WeakMap<NoteInfo[], Map<string, string | undefined>>();
+function noteTypes(notes: NoteInfo[]) {
+  let types = typeCache.get(notes);
+  if (!types) {
+    types = new Map(notes.map(note => [normalizeNoteId(note.id), note.note_type]));
+    typeCache.set(notes, types);
+  }
+  return types;
+}
+
+// Retain already mounted rows, including any expanded folders or open context menus.
+const pageSize = 100;
+type RowsProps = Omit<FileTreeNodeProps,'node'> & { nodes: FileNode[] };
+export function FileTreeRows({ nodes, level, openInputDialog }: RowsProps) {
+  const [limit, setLimit] = useState(pageSize);
+  const more = useRef<HTMLButtonElement>(null);
+  const language = useUiStore(s => s.language);
+  useEffect(() => {
+    const button = more.current;
+    if (!button || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setLimit(n => n + pageSize);
+    });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [limit, nodes.length]);
+  return <>
+    {nodes.slice(0, limit).map(node => (
+      <FileTreeNode key={node.relative_path} node={node} level={level} openInputDialog={openInputDialog} />
+    ))}
+    {limit < nodes.length && (
+      <button ref={more} className="py-2 text-xs text-mac-accent"
+        onClick={() => setLimit(n => n + pageSize)}>
+        {language === 'tr' ? 'Daha fazla göster' : 'Show more'} ({nodes.length - limit})
+      </button>
+    )}
+  </>;
+}

@@ -7,7 +7,7 @@
  * - Tauri Desktop (Native file paths)
  */
 import type { Workspace, WorkspaceStorageType } from './types';
-import { loadHandle as loadLegacyHandle } from '@/services/storage/browser/handleDb';
+import { loadWorkspaceHandle } from '@/services/storage/browser/handleDb';
 
 const DB_NAME = 'han_workspaces_meta';
 const DB_VERSION = 1;
@@ -54,12 +54,14 @@ export class WorkspaceManager {
       const tx = db.transaction(STORE_WORKSPACES, 'readonly');
       const store = tx.objectStore(STORE_WORKSPACES);
       const req = store.getAll();
+      db.close();
 
       const items = await new Promise<Workspace[]>((resolve, reject) => {
         req.onsuccess = () => resolve((req.result as Workspace[]) || []);
         req.onerror = () => reject(req.error);
       });
 
+      if(strict&&items.some(w=>!w||typeof w.id!=='string'||!w.id||typeof w.name!=='string'||!['indexeddb','browser','tauri'].includes(w.storageType))) throw Error('Invalid workspace registry');
       // Sort: active / recently updated first
       items.sort((a, b) => b.updatedAt - a.updatedAt);
       this.cachedWorkspaces = items;
@@ -139,6 +141,7 @@ export class WorkspaceManager {
       const db = await openWorkspaceMetaDb();
       const tx = db.transaction(STORE_HANDLES, 'readonly');
       const req = tx.objectStore(STORE_HANDLES).get(workspaceId);
+      db.close();
 
       return new Promise((resolve, reject) => {
         req.onsuccess = () => resolve(req.result ?? null);
@@ -184,63 +187,62 @@ export class WorkspaceManager {
     }
   }
 
-  /**
-   * Seamless Zero-Data-Loss Migration for existing installations.
-   * If workspaces metadata DB is empty, checks existing legacy data and
-   * creates a default workspace pointing to it.
-   */
+  // Register the directory and its identity atomically. A failed clone must
+  // never leave behind a workspace pointing to a different or missing folder.
+  async register(ws: Workspace, handle?: FileSystemDirectoryHandle) {
+    const db = await openWorkspaceMetaDb();
+    try {
+      const tx = db.transaction([STORE_WORKSPACES, STORE_HANDLES], 'readwrite');
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error('Registration aborted'));
+        if (handle) tx.objectStore(STORE_HANDLES).add(handle, ws.id);
+        tx.objectStore(STORE_WORKSPACES).add(ws);
+      });
+      this.cachedWorkspaces = null;
+    } finally { db.close(); }
+  }
+
+  // Read failures are not first use. Only migrate when a legacy source exists.
   async migrateExistingDataIfNeeded(defaultStorageType: WorkspaceStorageType): Promise<Workspace[]> {
-    // A failed read is not an empty registry. Never bootstrap over an unreadable workspace.
     const existing = await this.listWorkspaces(true);
     if (existing.length > 0) return existing;
 
-    console.log('[WorkspaceManager] No workspaces found. Running initial bootstrap migration...');
-
-    // 1. Check if legacy File System Access handle exists ('vaultDir')
-    if (defaultStorageType === 'browser' || (typeof window !== 'undefined' && 'showDirectoryPicker' in window)) {
-      try {
-        const legacyHandle = await loadLegacyHandle();
-        if (legacyHandle) {
-          const defaultWs: Workspace = {
-            id: 'default',
-            name: legacyHandle.name || 'Notlarım',
-            storageType: 'browser',
-            handleName: legacyHandle.name,
-            color: '#6366f1',
-            icon: 'Folder',
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            isDefault: true,
-          };
-          await this.saveWorkspace(defaultWs);
-          await this.saveDirectoryHandle('default', legacyHandle);
-          this.setActiveWorkspaceId('default');
-          return [defaultWs];
-        }
-      } catch (e) {
-        console.warn('[WorkspaceManager] Legacy handle check failed:', e);
-      }
+    const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : null;
+    const names = new Set(dbs?.map(d => d.name));
+    const native = defaultStorageType === 'tauri';
+    const legacy = !native && (!dbs || names.has('han-notes-browser'))
+      ? await loadWorkspaceHandle('vaultDir', true) : null;
+    const nativePath = native ? await (await import('@tauri-apps/api/core')).invoke<string | null>('existing_vault_path') : null;
+    let hasNotes = names.has('han_notes_db');
+    if (!dbs && !native && !legacy) {
+      hasNotes = await new Promise<boolean>((resolve,reject) => {
+        const req = indexedDB.open('han_notes_db');
+        req.onupgradeneeded = () => { req.transaction!.abort(); resolve(false); };
+        req.onsuccess = () => { req.result.close(); resolve(true); };
+        req.onerror = () => reject(req.error);
+      });
     }
-
-    // 2. Default Workspace fallback: always use 'indexeddb' on Web/PWA (or 'tauri' on Tauri desktop)
-    // so first-time users can immediately use the app without selecting a local folder first.
-    const fallbackStorageType: WorkspaceStorageType =
-      defaultStorageType === 'tauri' ? 'tauri' : 'indexeddb';
-
-    const defaultWs: Workspace = {
-      id: 'default',
-      name: 'Varsayılan',
-      storageType: fallbackStorageType,
-      color: '#6366f1',
-      icon: fallbackStorageType === 'tauri' ? 'Folder' : 'Book',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      isDefault: true,
+    if(legacy&&hasNotes)throw new Error('Ambiguous legacy storage');
+    if (!legacy && !hasNotes && !nativePath) {
+      if (this.getActiveWorkspaceId() || dbs?.some(d=>d.name?.startsWith('han_notes_db_'))) {
+        throw new Error('Workspace registry needs recovery');
+      }
+      return [];
+    }
+    const ws: Workspace = {
+      id:'default', name:legacy?.name || 'HAN', storageType:legacy ? 'browser' : nativePath ? 'tauri' : 'indexeddb',
+      color:'#6366f1', icon:legacy || nativePath ? 'Folder' : 'Book', createdAt:Date.now(),
+      updatedAt:Date.now(), isDefault:true, handleName:legacy?.name, folderPath:nativePath ?? undefined,
     };
-
-    await this.saveWorkspace(defaultWs);
-    this.setActiveWorkspaceId('default');
-    return [defaultWs];
+    try {await this.register(ws, legacy ?? undefined)}
+    catch(error){
+      const concurrent=await this.listWorkspaces(true);
+      if(concurrent.length)return concurrent;
+      throw error;
+    }
+    this.setActiveWorkspaceId(ws.id);
+    return [ws];
   }
 }
 

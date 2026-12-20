@@ -58,7 +58,7 @@ export { clearFileTextCache, clearImageCache };
 
 let wasmPromise: Promise<any> | null = null;
 
-async function ensureWasmLoaded(): Promise<void> {
+export async function ensureWasmLoaded(): Promise<void> {
   if (!wasmPromise) {
     wasmPromise = initWasm({ module_or_path: wasmUrl });
   }

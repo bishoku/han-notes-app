@@ -40,6 +40,7 @@ function App() {
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route element={<MainLayout />}>
+              <Route path="/home" element={null} />
               <Route path="/" element={<NotesRouteWrapper />} />
               <Route path="/notes" element={<NotesRouteWrapper />} />
               <Route path="/notes/*" element={<NotesRouteWrapper />} />

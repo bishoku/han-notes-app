@@ -1,3 +1,4 @@
+import { consumeAuto,viewed } from '@/home/activity';
 /**
  * NotesRouteWrapper.tsx — Route adapter connecting URL parameters to note selection.
  * Handles /notes and /notes/* routes and synchronizes with noteStore and MainEditor.
@@ -14,6 +15,13 @@ export const NotesRouteWrapper: React.FC = () => {
   const rawPath = params['*']; // Wildcard path (e.g. "01-genel/not1" or "test")
 
   const { currentNoteId, notes, selectNote } = useNoteStore();
+  const lastPath=React.useRef<string | undefined>(undefined);
+  useEffect(()=>{
+    if(rawPath&&currentNoteId===rawPath&&lastPath.current!==rawPath){
+      lastPath.current=rawPath;
+      if(!consumeAuto(currentNoteId))viewed(currentNoteId);
+    }
+  },[rawPath,currentNoteId]);
   const setViewMode = useUiStore((s) => s.setViewMode);
 
   useEffect(() => {
@@ -23,7 +31,7 @@ export const NotesRouteWrapper: React.FC = () => {
   useEffect(() => {
     if (rawPath) {
       // Decode URI component if path contains encoded chars
-      const decodedPath = decodeURIComponent(rawPath).replace(/\.md$/, '');
+      const decodedPath = rawPath.replace(/\.md$/, '');
       const noteExists = notes.some(
         (n) => n.id === decodedPath || n.id.replace(/\.md$/, '') === decodedPath
       );

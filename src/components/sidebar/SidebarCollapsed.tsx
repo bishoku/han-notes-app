@@ -1,3 +1,4 @@
+import { HomeButton } from '@/home/Controls';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -64,6 +65,7 @@ export const SidebarCollapsed: React.FC<SidebarCollapsedProps> = ({
           <PanelLeftOpen size={18} />
         </button>
 
+        <HomeButton compact />
         <button
           onClick={onNavigateNotes}
           className={cn(

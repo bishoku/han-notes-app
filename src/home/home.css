@@ -1,0 +1,401 @@
+.han-home {
+  --paper: var(--color-mac-mainLight);
+  --base: var(--color-mac-sidebarLight);
+  --ink: #202128;
+  --muted: #646872;
+  --line: var(--color-mac-borderLight);
+  --accent: color-mix(in srgb, var(--color-mac-accent), black 21%);
+  --wash: color-mix(in srgb, var(--color-mac-accent) 7%, var(--paper));
+  font: 13px/1.5 var(--font-sans);
+  color: var(--ink);
+  background: var(--base);
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.dark .han-home {
+  --base: var(--color-mac-mainDark);
+  --paper: var(--color-mac-sidebarDark);
+  --ink: #f4f4f6;
+  --muted: #b4b6c1;
+  --line: color-mix(in srgb, var(--paper), white 13%);
+  --accent: color-mix(in srgb, var(--color-mac-accent), white 38%);
+  color-scheme: dark;
+}
+.han-home main,
+.han-home header > .hh-row {
+  width: min(1056px, 92%);
+  margin-inline: auto;
+}
+.han-home header {
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.hh-row,
+.hh-tools,
+.hh-brand,
+.hh-identity,
+.han-home h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hh-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.hh-brand strong {
+  font-size: 15px;
+  letter-spacing: 0.02em;
+}
+.hh-brand span {
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+  margin-left: 4px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.han-home main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 30px 0 70px;
+}
+.han-home :is(h1, h2, h3) {
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.han-home h1 {
+  font-size: 24px;
+  margin-bottom: 4px;
+}
+.han-home h2 {
+  font-size: 16px;
+}
+.han-home h2 svg {
+  color: var(--accent);
+}
+.han-home h3 {
+  font-size: 14px;
+}
+.han-home :is(p, small) {
+  color: var(--muted);
+}
+.han-home small {
+  font-size: 11.5px;
+}
+.han-home :where(button, select, input:not([type='checkbox']), textarea) {
+  border-radius: 9px;
+  max-width: 100%;
+  min-width: 0;
+  font: inherit;
+  background-color: var(--paper);
+  border: 1px solid var(--line);
+  padding: 8px 11px;
+}
+.han-home select:not([multiple]) {
+  padding-right: 34px;
+}
+.han-home :is(button, select) {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 550;
+}
+.han-home button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.han-home button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.han-home button:where(:not(.primary,.hh-ai)):not(:disabled):hover,
+.han-home button[aria-pressed='true'] {
+  background-color: var(--wash);
+  border-color: color-mix(in srgb, var(--accent), transparent 55%);
+  color: var(--accent);
+}
+.han-home button.primary {
+  background: #005fca;
+  background: color-mix(in srgb, var(--color-mac-accent), black 22%);
+  color: white;
+  border-color: transparent;
+  padding: 9px 16px;
+  box-shadow: var(--shadow-mac);
+}
+.dark .han-home button.primary {
+  background: var(--accent);
+  color: var(--base);
+}
+.han-home button.hh-ai {
+  background: linear-gradient(115deg, #6d38c2, #1463cd);
+  color: white;
+  padding: 10px 15px;
+  border: none;
+}
+.han-home button.primary:not(:disabled):hover {
+  box-shadow: 0 0 0 3px color-mix(in srgb,var(--accent),transparent 78%);
+}
+.han-home .hh-ai:not(:disabled):hover {
+  color: white;
+  filter: brightness(1.1);
+}
+.han-home :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.han-home :is(.hh-tools, article) button,
+.han-home button.hh-link,
+.han-home li button {
+  background: transparent;
+  border-color: transparent;
+  padding: 6px;
+  color: var(--accent);
+  text-align: left;
+}
+.han-home :is(.hh-tools, article .hh-row:first-child) button {
+  color: var(--muted);
+}
+.han-home button.hh-link {
+  padding: 0;
+}
+.han-home :is(article, section, dialog) {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--shadow-mac);
+  border-radius: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  min-width: 0;
+}
+.han-home section.hh-resume {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 16px 20px;
+}
+.hh-doc {
+  color: var(--accent);
+  background: var(--wash);
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  width: 44px;
+  height: 44px;
+}
+.hh-resume-text {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.hh-resume h2 {
+  margin-top: 2px;
+}
+.hh-grid,
+.hh-results {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.hh-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(238px, 100%), 1fr));
+  margin-top: -7px;
+}
+.hh-results {
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+}
+.han-home article {
+  padding: 14px 16px;
+  gap: 6px;
+}
+.han-home article.active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.hh-identity {
+  flex: 1;
+}
+.hh-identity svg {
+  flex: none;
+}
+.han-home article > .hh-row:last-child {
+  border-top: 1px solid var(--line);
+  margin-top: auto;
+  padding-top: 6px;
+}
+.han-home article > strong {
+  font-size: 18px;
+}
+.han-home article > p {
+  font-size: 12px;
+}
+.han-home section .hh-grid button {
+  display: grid;
+  justify-items: start;
+  justify-content: start;
+  gap: 2px;
+  padding: 12px 14px;
+  text-align: left;
+  background-color: var(--base);
+}
+.han-home section .hh-grid button[aria-pressed='true'] {
+  background: var(--wash);
+}
+.hh-grid button b {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.han-home ul:empty {
+  display: none;
+}
+.han-home summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.han-home details {
+  margin-bottom: 5px;
+}
+.han-home dialog {
+  margin: auto;
+  width: min(560px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  box-shadow: 0 16px 54px #0002;
+}
+.han-home dialog:has(.hh-results) {
+  width: min(1040px, 94vw);
+}
+.han-home dialog:not([open]) {
+  display: none;
+}
+.hh-sheet::backdrop {
+  background: #10122166;
+  backdrop-filter: blur(4px);
+}
+.han-home :is(form, fieldset) {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.han-home :is(input:not([type='checkbox']), textarea, form select) {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+.han-home input[type='checkbox'] {
+  margin-right: 8px;
+  accent-color: var(--accent);
+}
+.han-home label {
+  font-weight: 500;
+  font-size: 12px;
+}
+.han-home .hh-first {
+  width: min(470px, 100%);
+  margin: 6vh auto;
+  padding: 26px;
+  gap: 18px;
+}
+.hh-first form button[aria-pressed],
+.hh-sheet form button[aria-pressed] {
+  justify-content: flex-start;
+  min-height: 46px;
+  padding-inline: 14px;
+  gap: 10px;
+  font-size: 13px;
+}
+.han-home [role='alert'] {
+  padding: 9px;
+  border-left: 3px solid #df7943;
+  color: var(--ink);
+}
+@media (max-width: 820px) {
+  .hh-grid:not(.hh-cards) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .han-home main {
+    padding-top: 18px;
+  }
+  .hh-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .han-home :is(button, select) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .han-home :is(section, dialog, .hh-first) {
+    padding: 15px;
+  }
+  .hh-tools {
+    gap: 2px;
+  }
+  .hh-resume .primary {
+    flex: 1 1 100%;
+  }
+  .han-home h1 {
+    font-size: 22px;
+  }
+}
+
+@media (min-width: 761px) {
+  .hh-cards article:only-child {
+    display: grid;
+    grid-template-columns: minmax(150px, 1fr) minmax(165px, 1fr) minmax(160px, 1fr) auto;
+    gap: 5px 20px;
+    align-items: center;
+  }
+  .hh-cards article:only-child > .hh-row:first-child {
+    grid-column: 1/-1;
+  }
+  .hh-cards article:only-child > .hh-row:last-child {
+    grid-column: 4;
+    grid-row: 2/4;
+    align-self: center;
+    margin: 0;
+    border: 0;
+    padding: 0;
+  }
+  .hh-cards article:only-child > strong {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 14px;
+  }
+  .hh-cards article:only-child > .hh-totals {
+    grid-column: 2;
+    grid-row: 3;
+  }
+  .hh-cards article:only-child > small {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .hh-cards article:only-child > details {
+    grid-column: 3;
+    grid-row: 2/4;
+    margin: 0;
+  }
+}
+.han-home .hh-row > select {
+  max-width: min(230px, 100%);
+}
+.han-home button[data-first-note] {
+  background: var(--wash);
+  padding-inline: 10px;
+}
+.han-home .hh-dates {
+  margin-top: 4px;
+  font-size: 12px;
+}

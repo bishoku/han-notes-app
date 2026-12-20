@@ -1,3 +1,4 @@
+import { optional,patch } from '@/home/cache';
 import { aiScope, credential, legacyKey, saveCredential } from '@/services/backup/credentials';
 import { indexingCoordinator } from '@/services/ai/indexingCoordinator';
 import { searchModel } from '@/services/ai/searchModels';
@@ -16,7 +17,7 @@ export const createSettingsSlice = (
   set: (partial: Partial<AiState> | ((state: AiState) => Partial<AiState>)) => void,
   get: () => AiState
 ) => ({
-  initAiStore: async () => {
+  initAiStore: async (homeOnly=false) => {
     // 1. Load Settings
     try {
       const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
@@ -30,21 +31,23 @@ export const createSettingsSlice = (
           settings.apiKey = await credential(scope);
           if (encryptedKey && !settings.apiKey) {
             settings.apiKey = await legacyKey(encryptedKey);
-            await saveCredential(scope, settings.apiKey);
+            if(!homeOnly)await saveCredential(scope, settings.apiKey);
           }
-          if (encryptedKey && localStorage.getItem(STORAGE_KEY_SETTINGS) === raw)
+          if (!homeOnly && encryptedKey && localStorage.getItem(STORAGE_KEY_SETTINGS) === raw)
             localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify({ ...settings, apiKey: undefined }));
         } catch {
           // Preserve an unreadable legacy ciphertext for recovery. Never send it as a key.
-          if (encryptedKey) localStorage.setItem(STORAGE_KEY_SETTINGS + '_recovery', raw);
+          if (!homeOnly && encryptedKey) localStorage.setItem(STORAGE_KEY_SETTINGS + '_recovery', raw);
           set({ credentialError: true });
         }
-        set({ settings });
-      }
+        if(localStorage.getItem(STORAGE_KEY_SETTINGS)===raw)set({ settings });
+      }else if(homeOnly)set({settings:DEFAULT_SETTINGS});
     } catch (e) {
+      if(homeOnly)set({settings:DEFAULT_SETTINGS});
       console.warn('Failed to load AI settings:', e);
     }
 
+    if(homeOnly)return;
     // 3. Connect progress callbacks
     indexingCoordinator.setProgressCallback((status) => {
       set({
@@ -63,7 +66,7 @@ export const createSettingsSlice = (
     await get().refreshStats();
   },
 
-  updateSettings: async (partial: Partial<AiSettings>) => {
+  updateSettings: async (partial: Partial<AiSettings>,deferIndexing=false) => {
     if (partial.semanticEnabled !== undefined || partial.embeddingModel !== undefined) {
       if (get().installingModel) return;
       const next = { ...get().settings, ...partial };
@@ -84,7 +87,8 @@ export const createSettingsSlice = (
         }
       }
       indexingCoordinator.configure(next.semanticEnabled ? model.id : '');
-      if (next.semanticEnabled) void indexingCoordinator.startVaultIndexing(useNoteStore.getState().notes);
+      set({deferredIndex: deferIndexing && next.semanticEnabled});
+      if (next.semanticEnabled&&!deferIndexing) void indexingCoordinator.startVaultIndexing(useNoteStore.getState().notes);
     }
     // Chat settings may have changed while the model downloaded.
     const updated = { ...get().settings, ...partial };
@@ -135,6 +139,8 @@ export const createSettingsSlice = (
       const stats = await vectorStore.getStats();
       if (workspace !== vectorStore.getActiveWorkspaceId()) return;
       set({ vectorStats: stats });
+      const {settings,workspaceId}=get();
+      if(workspace===workspaceId&&settings.semanticEnabled)optional(patch(workspace,{model:stats.totalChunks?settings.embeddingModel:undefined}));
     } catch (e) {
       console.warn('[AI] refreshStats failed, resetting stats:', e);
       set({ vectorStats: { totalChunks: 0, totalNotes: 0 } });
