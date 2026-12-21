@@ -3,7 +3,14 @@
 set -euo pipefail
 image=$(realpath "$1")
 tmp=$(mktemp -d /tmp/han.XXXXXXXX)
-trap 'rm -rf "$tmp"' EXIT
+cleanup() {
+  # The sandboxed WebView creates private directories under its own account.
+  if [[ -d "$tmp/profile" ]]; then
+    sudo runuser -u nobody -- find "$tmp/profile" -mindepth 1 -delete
+  fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
 cd "$tmp"
 offset=$("$image" --appimage-offset)
 unsquashfs -no-progress -o "$offset" -d AppDir "$image"
@@ -31,9 +38,11 @@ done
 chmod 755 "$tmp"
 mkdir profile
 sudo chown nobody profile
+chmod 755 squashfs-root
 sudo unshare --net -- runuser -u nobody -- env HOME="$tmp/profile" \
   WEBKIT_DISABLE_DMABUF_RENDERER=1 bash -ec '
   chmod 700 "$HOME"
+  export USER=nobody LOGNAME=nobody
   export XDG_RUNTIME_DIR=$HOME
   cd "$1"
   xvfb-run -a dbus-run-session -- bash -ec '\''

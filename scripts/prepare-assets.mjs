@@ -48,7 +48,8 @@ async function install(model) {
         await new Promise(resolve => setTimeout(resolve, 2000 * (i + 1)));
       }
     }
-    execFileSync('tar', ['-xzf', archive, '-C', stage]);
+    // A Windows drive prefix looks like a remote host to GNU tar.
+    execFileSync('tar', ['-xzf', basename(archive)], { cwd: stage });
     if (!await matches(stage, model.files)) throw new Error('Invalid model files for ' + model.id);
     for (const file of Object.keys(model.files)) {
       const dest = join(folder, file);

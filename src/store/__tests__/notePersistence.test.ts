@@ -18,7 +18,7 @@ vi.mock('@/store/uiStore', () => ({ useUiStore: { getState: () => ({ closePdfSpl
 vi.mock('@/store/gitStore', () => ({
   useGitStore: { getState: () => ({ refreshStatus: async () => {}, createSnapshot: vi.fn() }) },
 }));
-vi.mock('@/services/ai/indexingCoordinator', () => ({ indexingCoordinator: {} }));
+vi.mock('@/services/ai/indexingCoordinator', () => ({ indexingCoordinator: { flushPendingNotes: vi.fn(async () => {}) } }));
 vi.mock('@/services/sync/syncStorageAdapter', () => ({ syncStorageAdapter: {} }));
 
 const state = useNoteStore.getState;
