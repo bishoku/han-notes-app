@@ -89,8 +89,11 @@ jobs:
           app=$(echo macos/*.app)
           codesign --verify --deep --strict "$app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$exe"
-          test "$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleShortVersionString)" = "$VERSION"
+          archs=$(lipo -archs "$app/Contents/MacOS/$exe")
+          echo "$archs"
+          grep -qw arm64 <<< "$archs"
+          grep -qw x86_64 <<< "$archs"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION"
           hdiutil verify dmg/*.dmg
           cp dmg/*.dmg "$GITHUB_WORKSPACE/packages/"
           tar -C macos -czf "$GITHUB_WORKSPACE/packages/HAN_${VERSION}_universal.app.tar.gz" "$(basename "$app")"
@@ -104,6 +107,18 @@ jobs:
           bash scripts/package-appimage.sh "$bundle"/appimage/*.AppImage
           cp "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm packages/
           cp "$bundle"/appimage/*.AppImage "packages/HAN_${VERSION}_amd64.AppImage"
+
+      - name: Retain failed Linux bundles for diagnosis
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-Linux
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/rpm/*.rpm
+            target/release/bundle/deb/*.deb
+          retention-days: 1
+          compression-level: 0
 
       - name: Collect Windows installers
         if: runner.os == 'Windows'

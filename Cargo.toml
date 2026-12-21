@@ -1,3 +1,11 @@
 [workspace]
 members = ["han-core", "src-tauri"]
 resolver = "2"
+
+# Tauri compresses the bundled models in a procedural macro. Cargo normally
+# builds this host-side encoder without optimizations even in release builds.
+[profile.release.package.brotli]
+opt-level = 3
+
+[profile.release.package.brotli-decompressor]
+opt-level = 3
