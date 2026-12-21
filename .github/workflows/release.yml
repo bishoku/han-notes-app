@@ -5,12 +5,18 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      reuse_run:
+        description: "Optional previous release run ID to retry Linux packaging only"
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: ${{ !inputs.reuse_run }}
     strategy:
       fail-fast: false
       matrix:
@@ -117,9 +123,7 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 8
         run: |
-          npm run tauri bundle -- --bundles rpm --verbose
-          test "$(rpm -qp --queryformat '%{VERSION}' target/release/bundle/rpm/*.rpm)" = "$VERSION"
-          cp target/release/bundle/rpm/*.rpm packages/
+          bash scripts/package-rpm.sh packages/*.deb packages
 
       - name: Retain failed Linux bundles for diagnosis
         if: failure() && runner.os == 'Linux'
@@ -148,8 +152,64 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  repackage:
+    if: inputs.reuse_run && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify previous build provenance and unchanged application
+        env:
+          RUN: ${{ inputs.reuse_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > "$RUNNER_TEMP/run.json"
+          jq -e '.path == ".github/workflows/release.yml" and .event == "workflow_dispatch" and .head_branch == "main" and .head_repository.full_name == .repository.full_name and .run_attempt == 1' "$RUNNER_TEMP/run.json"
+          old=$(jq -r .head_sha "$RUNNER_TEMP/run.json")
+          git merge-base --is-ancestor "$old" HEAD
+          git diff --exit-code "$old" HEAD -- . ':!.github/workflows/release.yml' ':!scripts/package-appimage.sh' ':!scripts/package-rpm.sh'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run }}
+          name: diagnostics-Linux
+          path: linux
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run }}
+          pattern: packages-*
+          path: packages
+          merge-multiple: true
+      - name: Repackage and test original Linux binaries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools xvfb xauth xdotool dbus-x11 libfuse2 rpm libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+          version=$(node -p 'require("./package.json").version')
+          image=$(find linux -name '*.AppImage')
+          deb=$(find linux -name '*.deb')
+          test "$(dpkg-deb -f "$deb" Version)" = "$version"
+          cp "$deb" packages/
+          chmod 755 "$image"
+          bash -x scripts/package-appimage.sh "$image"
+          cp "$image" "packages/HAN_${version}_amd64.AppImage"
+          bash scripts/package-rpm.sh "$deb" packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-rechecked
+          path: packages/
+          compression-level: 0
+          retention-days: 2
+
   draft:
-    needs: build
+    needs: [build, repackage]
+    if: always() && !cancelled() && (needs.build.result == 'success' || needs.repackage.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write

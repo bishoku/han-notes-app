@@ -30,7 +30,11 @@ head -c "$offset" "$image" > HAN.AppImage
 mksquashfs AppDir payload -all-root -noappend -no-progress -comp zstd
 cat payload >> HAN.AppImage
 chmod 755 HAN.AppImage
-./HAN.AppImage --appimage-extract > /dev/null
+# The runtime's extraction helper creates private directories. Read the
+# filesystem modes directly, as a read-only mount would expose them.
+unsquashfs -no-progress -o "$(./HAN.AppImage --appimage-offset)" HAN.AppImage
+test -z "$(find squashfs-root -type d ! -perm -005 -print -quit)"
+test -z "$(find squashfs-root -type f ! -perm -004 -print -quit)"
 for f in AppRun AppRun.wrapped usr/bin/HAN; do
   test "$(stat -Lc %a squashfs-root/$f)" = 755
 done
@@ -38,7 +42,7 @@ done
 chmod 755 "$tmp"
 mkdir profile
 sudo chown nobody profile
-chmod 755 squashfs-root
+sudo runuser -u nobody -- test -r squashfs-root/apprun-hooks/linuxdeploy-plugin-gtk.sh
 sudo unshare --net -- runuser -u nobody -- env HOME="$tmp/profile" \
   WEBKIT_DISABLE_DMABUF_RENDERER=1 bash -ec '
   chmod 700 "$HOME"
