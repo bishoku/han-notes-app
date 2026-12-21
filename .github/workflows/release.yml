@@ -15,8 +15,30 @@ permissions:
   contents: read
 
 jobs:
+  check-tag:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Publishing a draft can create its tag, triggering a second workflow.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if result=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" 2>&1); then
+              echo "Release already exists for $GITHUB_REF_NAME"
+              exit 0
+            elif [[ "$result" != *"HTTP 404"* ]]; then
+              echo "$result" >&2
+              exit 1
+            fi
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+
   build:
-    if: ${{ !inputs.reuse_run }}
+    needs: check-tag
+    if: ${{ !inputs.reuse_run && needs.check-tag.outputs.build == 'true' }}
     strategy:
       fail-fast: false
       matrix:
