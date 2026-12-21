@@ -18,7 +18,7 @@ jobs:
           - platform: 'macos-latest'
             args: '--target universal-apple-darwin --bundles app,dmg'
           - platform: 'ubuntu-22.04'
-            args: '--bundles deb,rpm,appimage'
+            args: '--bundles deb'
           - platform: 'windows-latest'
             args: '--bundles nsis,msi'
 
@@ -98,15 +98,28 @@ jobs:
           cp dmg/*.dmg "$GITHUB_WORKSPACE/packages/"
           tar -C macos -czf "$GITHUB_WORKSPACE/packages/HAN_${VERSION}_universal.app.tar.gz" "$(basename "$app")"
 
-      - name: Fix and test Linux packages
+      - name: Check DEB
         if: runner.os == 'Linux'
+        timeout-minutes: 5
         run: |
-          bundle=target/release/bundle
-          test "$(dpkg-deb -f "$bundle"/deb/*.deb Version)" = "$VERSION"
-          test "$(rpm -qp --queryformat '%{VERSION}' "$bundle"/rpm/*.rpm)" = "$VERSION"
-          bash scripts/package-appimage.sh "$bundle"/appimage/*.AppImage
-          cp "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm packages/
-          cp "$bundle"/appimage/*.AppImage "packages/HAN_${VERSION}_amd64.AppImage"
+          test "$(dpkg-deb -f target/release/bundle/deb/*.deb Version)" = "$VERSION"
+          cp target/release/bundle/deb/*.deb packages/
+
+      - name: Build and test AppImage offline
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          npm run tauri bundle -- --bundles appimage --verbose
+          bash -x scripts/package-appimage.sh target/release/bundle/appimage/*.AppImage
+          cp target/release/bundle/appimage/*.AppImage "packages/HAN_${VERSION}_amd64.AppImage"
+
+      - name: Build RPM
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |
+          npm run tauri bundle -- --bundles rpm --verbose
+          test "$(rpm -qp --queryformat '%{VERSION}' target/release/bundle/rpm/*.rpm)" = "$VERSION"
+          cp target/release/bundle/rpm/*.rpm packages/
 
       - name: Retain failed Linux bundles for diagnosis
         if: failure() && runner.os == 'Linux'
@@ -114,6 +127,7 @@ jobs:
         with:
           name: diagnostics-Linux
           path: |
+            target/release/HAN
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/rpm/*.rpm
             target/release/bundle/deb/*.deb

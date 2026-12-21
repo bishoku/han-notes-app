@@ -1,3 +1,10 @@
 {
-  "mainBinaryName": "HAN"
+  "mainBinaryName": "HAN",
+  "bundle": {
+    "linux": {
+      "rpm": {
+        "compression": { "type": "zstd", "level": 3 }
+      }
+    }
+  }
 }
