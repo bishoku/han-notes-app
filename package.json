@@ -1,7 +1,7 @@
 {
   "name": "han-notes-app",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
   "description": "H.A.N. (Hierarchical Adaptive Notebook) — Local-first, privacy-focused Markdown notebook for Web, PWA, and Desktop (Tauri).",
   "license": "MIT",
   "homepage": "https://bishoku.github.io/han-notes-app/",
@@ -18,7 +18,7 @@
     "predev": "npm run assets:prepare",
     "prebuild": "npm run assets:prepare",
     "dev": "vite",
-    "build:wasm": "wasm-pack build ./han-core --target web --out-dir ../src/wasm/han-core && rm -f src/wasm/han-core/.gitignore",
+    "build:wasm": "wasm-pack build ./han-core --target web --out-dir ../src/wasm/han-core && node -e \"require('fs').rmSync('src/wasm/han-core/.gitignore',{force:true})\"",
     "build": "npm run build:wasm && tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
