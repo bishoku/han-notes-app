@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { applyAppTheme } from '@/utils/theme';
 import type { AppTheme, AppLanguage } from '@/utils/theme';
-import i18n from '@/i18n';
+import i18n, { initialLanguage } from '@/i18n';
 
 const SAVED_THEME_KEY = 'han_app_theme';
 const SAVED_LANG_KEY = 'han_app_language';
@@ -16,14 +16,6 @@ const getInitialTheme = (): AppTheme => {
     return saved;
   }
   return 'light';
-};
-
-const getInitialLanguage = (): AppLanguage => {
-  const saved = localStorage.getItem(SAVED_LANG_KEY) as AppLanguage;
-  if (saved && (saved === 'tr' || saved === 'en')) {
-    return saved;
-  }
-  return 'tr';
 };
 
 const getInitialFontSize = (): FontSize => {
@@ -71,7 +63,6 @@ interface UiState {
 }
 
 const initialTheme = getInitialTheme();
-const initialLang = getInitialLanguage();
 const initialFontSize = getInitialFontSize();
 
 export const useUiStore = create<UiState>((set, get) => ({
@@ -81,7 +72,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   isSearchModalOpen: false,
   searchQuery: '',
   theme: initialTheme,
-  language: initialLang,
+  language: initialLanguage,
   fontSize: initialFontSize,
   viewMode: 'notes',
   editorMode: 'preview',

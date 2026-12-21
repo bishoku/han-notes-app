@@ -95,7 +95,7 @@ jobs:
             libgtk-3-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            libssl-dev squashfs-tools xvfb xauth xdotool dbus-x11 libfuse2 rpm
+            libssl-dev squashfs-tools xvfb xauth imagemagick xdotool dbus-x11 libfuse2 rpm
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -140,6 +140,14 @@ jobs:
           npm run tauri bundle -- --bundles appimage --verbose
           bash -x scripts/package-appimage.sh target/release/bundle/appimage/*.AppImage
           cp target/release/bundle/appimage/*.AppImage "packages/HAN_${VERSION}_amd64.AppImage"
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: appimage-first-launch
+          path: han-first-launch.png
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build RPM
         if: runner.os == 'Linux'
@@ -212,7 +220,7 @@ jobs:
       - name: Repackage and test original Linux binaries
         run: |
           sudo apt-get update
-          sudo apt-get install -y squashfs-tools xvfb xauth xdotool dbus-x11 libfuse2 rpm libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+          sudo apt-get install -y squashfs-tools xvfb xauth imagemagick xdotool dbus-x11 libfuse2 rpm libwebkit2gtk-4.1-0 libayatana-appindicator3-1
           version=$(node -p 'require("./package.json").version')
           image=$(find linux -name '*.AppImage')
           deb=$(find linux -name '*.deb')
@@ -222,6 +230,14 @@ jobs:
           bash -x scripts/package-appimage.sh "$image"
           cp "$image" "packages/HAN_${version}_amd64.AppImage"
           bash scripts/package-rpm.sh "$deb" packages
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: appimage-first-launch
+          path: han-first-launch.png
+          if-no-files-found: error
+          retention-days: 7
+
       - uses: actions/upload-artifact@v4
         with:
           name: packages-rechecked

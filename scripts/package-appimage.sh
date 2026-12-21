@@ -2,6 +2,7 @@
 # Reuse Tauri's type-2 runtime, replacing only its SquashFS payload.
 set -euo pipefail
 image=$(realpath "$1")
+screenshot="$PWD/han-first-launch.png"
 tmp=$(mktemp -d /tmp/han.XXXXXXXX)
 cleanup() {
   # The sandboxed WebView creates private directories under its own account.
@@ -46,7 +47,7 @@ sudo runuser -u nobody -- test -r squashfs-root/apprun-hooks/linuxdeploy-plugin-
 sudo unshare --net -- runuser -u nobody -- env HOME="$tmp/profile" \
   WEBKIT_DISABLE_DMABUF_RENDERER=1 bash -ec '
   chmod 700 "$HOME"
-  export USER=nobody LOGNAME=nobody
+  export USER=nobody LOGNAME=nobody LANGUAGE=en LC_ALL=C.UTF-8
   export XDG_RUNTIME_DIR=$HOME
   cd "$1"
   xvfb-run -a dbus-run-session -- bash -ec '\''
@@ -56,7 +57,9 @@ sudo unshare --net -- runuser -u nobody -- env HOME="$tmp/profile" \
     timeout 30 xdotool search --sync --onlyvisible --name "H[.]A[.]N"
     sleep 12
     kill -0 "$pid"
+    import -window root "$HOME/first-launch.png"
     xdotool search --onlyvisible --name "H[.]A[.]N"
   '\''
 ' bash "$tmp/squashfs-root"
+sudo runuser -u nobody -- cat "$tmp/profile/first-launch.png" > "$screenshot"
 cp HAN.AppImage "$image"

@@ -1,7 +1,7 @@
 {
   "name": "han-notes-app",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "H.A.N. (Hierarchical Adaptive Notebook) — Local-first, privacy-focused Markdown notebook for Web, PWA, and Desktop (Tauri).",
   "license": "MIT",
   "homepage": "https://bishoku.github.io/han-notes-app/",

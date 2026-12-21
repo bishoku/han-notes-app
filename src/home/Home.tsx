@@ -158,11 +158,6 @@ export default function Home({
     });
   }
 
-  const sample = (
-    <button onClick={() => setSheet('sample')}>
-      {l('Örnek toplantıyı incele', 'Preview a sample meeting')}
-    </button>
-  );
   return (
     <div className="han-home" aria-busy={busy}>
       <header>
@@ -233,7 +228,6 @@ export default function Home({
           <section className="hh-first">
             <h1>{l("HAN'a hoş geldin", 'Welcome to HAN')}</h1>
             <Setup done={close} />
-            {sample}
           </section>
         ) : (
           <>
@@ -387,7 +381,6 @@ export default function Home({
                   );
                 })}
             </div>
-            {!importing && card(current).count === 0 && <div>{sample}</div>}
             {!importing && known.some((w) => card(w).count! > 0) && (
               <>
                 <section>
@@ -410,15 +403,6 @@ export default function Home({
       {sheet === 'add' && (
         <Sheet title={l('Alan ekle', 'Add workspace')} close={close}>
           <Setup done={close} />
-        </Sheet>
-      )}
-      {sheet === 'sample' && (
-        <Sheet title={l('Örnek toplantı · Salt okunur', 'Sample meeting · Read only')} close={close}>
-          <h3>{l('Ürün toplantısı', 'Product meeting')}</h3>
-          <p>
-            {l('Karar · İlk deneme çevrimdışı yapılacak.', 'Decision · The first trial will be offline.')}
-          </p>
-          <p>☐ {l('Test sonuçlarını paylaş', 'Share test results')}</p>
         </Sheet>
       )}
       {config && (

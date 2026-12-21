@@ -7,7 +7,7 @@ tags: [han, en, workspace, weekly, rag]
 
 ## How do I create my first note?
 
-Choose **In this browser** or, where supported, **In a local folder**. Name the workspace and confirm. You can link a folder that already contains Markdown files. Home offers **Open notes** or **Create your first note**. Previewing the meeting example creates no files.
+Choose **In this browser** or, where supported, **In a local folder**. Name the workspace and confirm. You can link a folder that already contains Markdown files. Home offers **Open notes** or **Create your first note**.
 
 Browser data belongs to this site and profile. Local folder edits write directly to disk. See [[02 Workspaces and Storage]].
 

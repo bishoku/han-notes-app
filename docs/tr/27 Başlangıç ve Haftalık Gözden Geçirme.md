@@ -7,7 +7,7 @@ tags: [han, tr, workspace, weekly, rag]
 
 ## İlk notumu nasıl oluştururum?
 
-İlk açılışta **Bu tarayıcıda** seçeneğini veya destekleniyorsa **Bilgisayarımdaki klasörde** seçeneğini kullan. Alana ad verip onayla. Yerel klasörün varsa onu bağlayabilirsin. Bağladıktan sonra Başlangıç ekranında **Notları aç** ya da **İlk notunu oluştur** seçeneğini kullan. Örnek toplantıyı incelemek bir dosya oluşturmaz.
+İlk açılışta **Bu tarayıcıda** seçeneğini veya destekleniyorsa **Bilgisayarımdaki klasörde** seçeneğini kullan. Alana ad verip onayla. Yerel klasörün varsa onu bağlayabilirsin. Bağladıktan sonra Başlangıç ekranında **Notları aç** ya da **İlk notunu oluştur** seçeneğini kullan.
 
 Tarayıcı depolaması siteye ve profile bağlıdır. Klasöre kaydedilen değişiklikler doğrudan dosyaya yazılır. Ayrıntılar için [[02 Çalışma Alanları ve Depolama]] sayfasına bak.
 

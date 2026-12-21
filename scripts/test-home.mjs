@@ -102,7 +102,56 @@ async function themes() {
   await settings.waitFor({ state: 'detached' });
   assert.equal(await page.locator('[data-ai-review],[data-quick]').count(), 0);
 }
+async function verifyStartupLanguage() {
+  for (const [locale, native, saved, expected] of [
+    ['en-US', null, null, 'en'],
+    ['tr-TR', null, null, 'tr'],
+    ['de-DE', null, null, 'en'],
+    ['en-US', 'tr', null, 'tr'],
+    ['tr-TR', 'en', null, 'en'],
+    ['en-US', 'en', 'tr', 'tr'],
+    ['tr-TR', 'tr', 'en', 'en'],
+    ['en-US', null, 'invalid', 'en'],
+  ]) {
+    const test = await browser.newPage({ locale, serviceWorkers: 'block' });
+    const tr = expected === 'tr';
+    let resume;
+    const gate = new Promise((resolve) => { resume = resolve; });
+    try {
+      await test.addInitScript(({ native, saved }) => {
+        if (native) window.__HAN_SYSTEM_LANGUAGE__ = native;
+        if (saved) localStorage.setItem('han_app_language', saved);
+      }, { native, saved });
+      await test.route('**/assets/*.js', async (route) => {
+        await gate;
+        await route.continue();
+      });
+      await test.goto(url, { waitUntil: 'commit' });
+      await test.waitForSelector('#han-loading-text');
+      assert.equal(await test.locator('html').getAttribute('lang'), expected);
+      assert.equal(await test.locator('#han-loading-text').innerText(), tr ? 'Başlatılıyor...' : 'Initializing...');
+      assert.equal(await test.locator('#han-retry').textContent(), tr ? 'Tekrar dene' : 'Retry');
+      resume();
+      await test.waitForSelector('[data-home-name]');
+      assert.equal(await test.locator('html').getAttribute('lang'), expected);
+      assert.equal(await test.locator('.hh-first h1').innerText(), tr ? "HAN'a hoş geldin" : 'Welcome to HAN');
+      assert.equal(await test.evaluate(() => localStorage.getItem('han_app_language')), saved);
+      assert.doesNotMatch(await test.locator('body').innerText(), /örnek toplantı|sample meeting/i);
+      if (!saved && !native) {
+        await test.fill('[data-home-name]', 'Lab');
+        await test.click('[data-home-create]');
+        await test.waitForSelector('[data-first-note]');
+        assert.doesNotMatch(await test.locator('body').innerText(), /örnek toplantı|sample meeting/i);
+      }
+    } finally {
+      resume();
+      await test.close();
+    }
+  }
+  console.log('Startup language and empty workspace OK');
+}
 try {
+  await verifyStartupLanguage();
   await page.goto(url);
   await page.waitForSelector('[data-home-name]');
   assert.equal(await page.locator('[data-home-create]').isDisabled(), true);

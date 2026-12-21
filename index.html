@@ -35,25 +35,28 @@
     <div id="root"><div class="han-launch" role="status" id="han-boot">
       <img alt="" src="icon-192.png" width="74" height="74" />
       <strong>H.A.N.</strong><small>Hierarchical Adaptive Notebook</small>
-      <i aria-hidden="true"></i><small id="han-loading-text">Başlatılıyor...</small>
-      <button type="button" hidden id="han-retry">Tekrar dene</button>
+      <i aria-hidden="true"></i><small id="han-loading-text">Initializing...</small>
+      <button type="button" hidden id="han-retry">Retry</button>
     </div></div>
     <script>
       (() => {
         const retry = document.getElementById('han-retry');
-        let lang = 'tr';
+        // Resolve once before React mounts. Only an explicit choice is persisted.
+        const locale = window.__HAN_SYSTEM_LANGUAGE__ || navigator.languages?.[0] || navigator.language || '';
+        let lang = /^tr(?:[-_]|$)/i.test(locale) ? 'tr' : 'en';
         try {
           const theme = localStorage.getItem('han_app_theme');
           if (['dark','nord','dracula','synthwave','retro'].includes(theme)) {
             document.documentElement.classList.add('dark');
             if (theme !== 'dark') document.documentElement.classList.add('theme-' + theme);
           }
-          if (localStorage.getItem('han_app_language') === 'en') lang = 'en';
+          const saved = localStorage.getItem('han_app_language');
+          if (saved === 'tr' || saved === 'en') lang = saved;
         } catch {}
         document.documentElement.lang = lang;
-        if (lang === 'en') {
-          document.getElementById('han-loading-text').textContent = 'Initializing...';
-          retry.textContent = 'Retry';
+        if (lang === 'tr') {
+          document.getElementById('han-loading-text').textContent = 'Başlatılıyor...';
+          retry.textContent = 'Tekrar dene';
         }
         setTimeout(() => {
           if (retry.isConnected) {

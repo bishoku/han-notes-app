@@ -784,9 +784,25 @@ fn set_vault_path(app: AppHandle, path: String) -> Result<String, String> {
     Ok(path)
 }
 
+// Pass only a supported language to the main frame before the HTML boot script.
+fn system_language(locale: &str) -> &'static str {
+    match locale.split(['-', '_', '.', '@']).next() {
+        Some(lang) if lang.eq_ignore_ascii_case("tr") => "tr",
+        _ => "en",
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut language = tauri::plugin::Builder::<_>::new("system-language");
+    if let Some(locale) = sys_locale::get_locale() {
+        language = language.js_init_script(format!(
+            "if (window === window.top) window.__HAN_SYSTEM_LANGUAGE__ = '{}';",
+            system_language(&locale)
+        ));
+    }
     tauri::Builder::default()
+        .plugin(language.build())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -1251,6 +1267,16 @@ fn git_remote_get(app: AppHandle) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_language_handles_desktop_locales() {
+        for locale in ["tr", "tr-TR", "TR_CY.UTF-8"] {
+            assert_eq!(system_language(locale), "tr");
+        }
+        for locale in ["en-US", "de_DE.UTF-8", "C", "POSIX", "", "trailing"] {
+            assert_eq!(system_language(locale), "en");
+        }
+    }
 
     #[test]
     fn test_resolve_safe_vault_path_blocks_traversal() {

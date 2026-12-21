@@ -1,11 +1,10 @@
 ## H.A.N. — Hierarchical Adaptive Notebook
 
-### What’s new in 2.0
+### What’s new in 2.0.1
 
-- Resume your last note from Home and review tasks, decisions and recent changes across workspaces.
-- Search with local embedding models and adaptive indexing. Optionally use source-linked AI review, with separate requests for each selected workspace.
-- Improved editor position recovery, unsaved dialog protection, local history and one-way Git backup.
-- Fixed the Linux AppImage launcher permissions that prevented desktop startup for non-root users in v0.1.3.
+- HAN now follows the system language on desktop and the browser language on the web. Turkish locales use Turkish, other locales default to English. Your saved language choice still takes priority.
+- The loading screen and Home use the same language from the first frame.
+- Removed the sample meeting preview from setup and empty workspaces.
 
 ### Downloads
 
